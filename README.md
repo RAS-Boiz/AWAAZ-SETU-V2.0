@@ -38,14 +38,30 @@ docker compose up -d --build        # whole stack (add DASHBOARD_PORT=3001 if 30
 | http://localhost:8000/docs | Core API (OpenAPI) |
 | http://localhost:3000 | Dashboard |
 | http://localhost:8233 | Temporal UI |
+| http://localhost:8200/docs | Local faster-whisper API |
+
+The `speech_ai` service provides `POST /transcribe` for audio uploads (multipart
+fields: `audio`, optional `language`). It uses faster-whisper `base` on CPU by
+default. The model downloads on first use into the persistent `whisper_models`
+Docker volume, so the first transcription needs internet access and takes
+longer. Override `WHISPER_MODEL` (for example `tiny` or `small`) in `.env.local`
+if you need a different speed/accuracy tradeoff. The Exotel voice agent now
+buffers incoming 8 kHz PCM until silence, sends utterances to this service, and
+only files the transcript/category after a DTMF `1` confirmation (`2` cancels).
+The agent does not yet speak follow-up prompts; the greeting asset remains a
+placeholder chime. Test a real Exotel audio stream before relying on its format
+or silence threshold.
 
 Make a fake call (no Exotel account needed):
 
 ```bash
 URL=$(curl -s "localhost:8000/telephony/stream-url?CallSid=CA1" | python -c "import sys,json;print(json.load(sys.stdin)['url'])")
 uv run python -m voice_agent.fake_exotel "$URL"
-curl localhost:8000/tickets          # AS-1001 appears; Temporal UI shows ticket-<uuid> Completed
+curl localhost:8000/tickets          # no ticket: fake call sends silence and no confirmation
 ```
+
+The fake caller checks the Exotel WebSocket handshake and greeting only. Ticket
+creation requires recognized speech followed by DTMF `1`; DTMF `2` cancels.
 
 ## Tests and checks
 

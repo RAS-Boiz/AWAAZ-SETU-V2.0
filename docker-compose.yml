@@ -58,8 +58,21 @@ services:
     restart: unless-stopped
     build: { context: ., dockerfile: services/voice_agent/Dockerfile }
     env_file: .env.local
+    environment:
+      SPEECH_AI_URL: http://speech_ai:8200
     ports: ["8100:8100"]
-    depends_on: [core_api]
+    depends_on: [core_api, speech_ai]
+
+  speech_ai:
+    restart: unless-stopped
+    build: { context: ., dockerfile: services/speech_ai/Dockerfile }
+    environment:
+      MODEL_NAME: ${WHISPER_MODEL:-base}
+      MODEL_DEVICE: cpu
+      COMPUTE_TYPE: int8
+      MODEL_CACHE: /models
+    ports: ["8200:8200"]
+    volumes: [whisper_models:/models]
 
   dashboard:
     restart: unless-stopped
@@ -71,3 +84,4 @@ services:
 
 volumes:
   pgdata:
+  whisper_models:

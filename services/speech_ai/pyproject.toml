@@ -1,0 +1,20 @@
+[project]
+name = "speech-ai"
+version = "0.1.0"
+description = "Local faster-whisper speech-to-text adapter for Awaaz Setu"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "awaaz-contracts",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "faster-whisper>=1.1,<2",
+    "python-multipart>=0.0.18",
+    "pydantic-settings>=2.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/speech_ai"]

@@ -41,6 +41,7 @@ export default function Home() {
       <h1 className="mb-1 text-2xl font-semibold">Awaaz Setu — tickets</h1>
       <p className="mb-6 text-sm text-slate-500">
         Refreshes every {POLL_MS / 1000} s
+        <a href="/citizen" className="ml-4 font-medium text-teal-800 underline">Open citizen voice demo</a>
         {error && <span className="ml-2 text-red-600">· API unreachable ({error})</span>}
       </p>
       <table className="w-full border-collapse bg-white text-left text-sm shadow-sm">

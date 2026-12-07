@@ -27,6 +27,7 @@ awaaz-contracts = { workspace = true }
 core-api = { workspace = true }
 voice-agent = { workspace = true }
 workers = { workspace = true }
+speech-ai = { workspace = true }
 
 [tool.ruff]
 line-length = 100
