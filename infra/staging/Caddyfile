@@ -1,0 +1,13 @@
+# Replace awaazsetu.in with your domain. Caddy fetches TLS certificates automatically.
+api-staging.awaazsetu.in {
+	reverse_proxy core_api:8000
+}
+
+# WebSockets are proxied automatically.
+voice-staging.awaazsetu.in {
+	reverse_proxy voice_agent:8100
+}
+
+dash-staging.awaazsetu.in {
+	reverse_proxy dashboard:3000
+}

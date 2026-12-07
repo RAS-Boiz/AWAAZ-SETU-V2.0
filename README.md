@@ -1,0 +1,89 @@
+# Awaaz Setu
+
+Voice-first civic grievance platform. This repository is the **week-1 walking skeleton**: every
+part of the system is connected end to end, with almost no logic yet.
+
+```
+phone call ─► Exotel ─GET /telephony/stream-url─► Core API (creates call session)
+Exotel ◄══ WebSocket audio ══► voice agent (plays greeting)
+call ends ─► voice agent POST /complaints (Idempotency-Key) ─► Core API
+Core API, ONE transaction: ticket + complaint + outbox row + idempotency key
+outbox relay ─► Redis Streams ─► workflow-starter ─► Temporal TicketLifecycle (ticket-<id>)
+dashboard polls GET /tickets every 3 s
+```
+
+## Layout
+
+| Path | What |
+|---|---|
+| `contracts/` | Pydantic models + event envelope shared by every service (the glue) |
+| `services/core_api/` | FastAPI modular monolith: `complaints`, `telephony`, `tickets`; Alembic migrations; outbox relay |
+| `services/workers/` | Temporal worker + Redis Streams consumer (`workflow-starter`) |
+| `services/voice_agent/` | Exotel WebSocket protocol by hand (Pipecat + Sarvam arrive in week 2); fake Exotel client |
+| `dashboard/` | Next.js 15 ticket list |
+| `infra/` | Postgres image (PostGIS + pgvector), staging Caddyfile, Terraform for the staging server |
+
+## Run it locally
+
+Needs Docker and [uv](https://docs.astral.sh/uv/) (`pip install uv`). Node is only needed if you
+work on the dashboard outside Docker.
+
+```bash
+uv sync --all-packages              # one virtualenv for all Python services
+docker compose up -d --build        # whole stack (add DASHBOARD_PORT=3001 if 3000 is taken)
+```
+
+| URL | |
+|---|---|
+| http://localhost:8000/docs | Core API (OpenAPI) |
+| http://localhost:3000 | Dashboard |
+| http://localhost:8233 | Temporal UI |
+
+Make a fake call (no Exotel account needed):
+
+```bash
+URL=$(curl -s "localhost:8000/telephony/stream-url?CallSid=CA1" | python -c "import sys,json;print(json.load(sys.stdin)['url'])")
+uv run python -m voice_agent.fake_exotel "$URL"
+curl localhost:8000/tickets          # AS-1001 appears; Temporal UI shows ticket-<uuid> Completed
+```
+
+## Tests and checks
+
+```bash
+docker compose up -d --wait postgres redis
+uv run pytest -q                     # uses its own database (awaaz_test) and Redis DB 15
+uv run ruff check . && uv run ruff format --check .
+uv run mypy contracts/src services/core_api/src services/workers/src services/voice_agent/src
+```
+
+`make test`, `make lint`, `make fake-call` wrap the same commands.
+
+## Connecting a real Exotel number
+
+1. `ngrok http 8000` (Core API) and `ngrok http 8100` (voice agent).
+2. Set `VOICE_WSS_BASE=wss://<voice-tunnel>/ws` in `.env.local`, then `docker compose up -d core_api`.
+3. Exotel flow: **Voicebot applet** (dynamic URL `https://<api-tunnel>/telephony/stream-url`) →
+   **Passthru applet** (`https://<api-tunnel>/telephony/status`).
+4. Call the number. On the first real call, check the voice-agent logs for the `start` message keys
+   and confirm the audio format (8 kHz, 16-bit mono PCM assumed).
+
+The greeting in `services/voice_agent/src/voice_agent/assets/greeting.raw` is a placeholder chime.
+Replace it with a recording:
+`ffmpeg -i greeting.mp3 -ar 8000 -ac 1 -f s16le services/voice_agent/src/voice_agent/assets/greeting.raw`
+
+## Staging
+
+`infra/terraform/staging` creates one EC2 instance in ap-south-1 with DNS records;
+`compose.staging.yml` + `infra/staging/Caddyfile` run the same stack behind HTTPS. CI
+(`.github/workflows/ci.yml`) deploys on merge to `main` once the `STAGING_HOST` and `API_HOST`
+repository variables and the `STAGING_SSH_KEY` secret are set.
+
+## Where the next modules plug in
+
+| Week | Module | Starts from |
+|---|---|---|
+| 2 | M2 voice agent: Pipecat, Silero VAD, Sarvam STT/TTS | `voice_agent/app.py` `media` branch |
+| 3–4 | M4 understanding, M5 geo | new `core_api/modules/understanding`, `geo`; `CreateComplaint.category` |
+| 5–6 | M6 grouping (PostGIS + pgvector, locks), M7 lifecycle signals and timers | `complaints/api.py`, `workflows/ticket_lifecycle.py` |
+| 5 | M9 live dashboard (WebSocket fan-out, map) | `dashboard/app/page.tsx` polling |
+| 7–8 | M1 missed calls, M3 WhatsApp, M8 notifications | `telephony/api.py`, new consumers/activities |

@@ -1,0 +1,68 @@
+[project]
+name = "awaaz-setu"
+version = "0.1.0"
+description = "Awaaz Setu monorepo root (uv workspace)"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "httpx>=0.28",
+    "websockets>=13",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pre-commit>=4.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["contracts", "services/*"]
+
+[tool.uv.sources]
+awaaz-contracts = { workspace = true }
+core-api = { workspace = true }
+voice-agent = { workspace = true }
+workers = { workspace = true }
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["dashboard"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["awaaz_contracts", "core_api", "workers", "voice_agent"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["ASYNC109", "ASYNC110"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.Query"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+explicit_package_bases = true
+mypy_path = "contracts/src:services/core_api/src:services/workers/src:services/voice_agent/src"
+exclude = ["migrations/", "dashboard/"]
+
+[[tool.mypy.overrides]]
+module = ["tests.*", "conftest"]
+disallow_untyped_defs = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--import-mode=importlib"
+testpaths = [
+    "contracts/tests",
+    "services/core_api/tests",
+    "services/workers/tests",
+    "services/voice_agent/tests",
+]

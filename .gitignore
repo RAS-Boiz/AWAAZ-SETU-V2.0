@@ -1,0 +1,29 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+.next/
+dashboard/tsconfig.tsbuildinfo
+
+# Secrets: only .env.local (safe local values) and .env.example are committed
+.env
+.env.*
+!.env.local
+!.env.example
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

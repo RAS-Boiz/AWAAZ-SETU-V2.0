@@ -1,0 +1,67 @@
+# Week-1 staging: one server in ap-south-1 running the same stack, with Caddy for HTTPS.
+# Images come from GHCR (built by CI); secrets come from /opt/awaaz/.env (never in git).
+# Set IMAGE_REPO in .env, e.g. IMAGE_REPO=ghcr.io/your-org
+x-py: &py
+  env_file: .env
+  restart: unless-stopped
+
+services:
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./infra/staging/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    restart: unless-stopped
+
+  postgres:
+    build: infra/postgres
+    env_file: .env
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "awaaz"], interval: 3s, retries: 20 }
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    restart: unless-stopped
+
+  temporal:
+    image: temporalio/temporal:latest
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
+    volumes: [temporaldata:/data]
+    restart: unless-stopped
+
+  migrate:
+    <<: *py
+    image: ${IMAGE_REPO}/awaaz-core_api:staging
+    command: ["alembic", "-c", "services/core_api/alembic.ini", "upgrade", "head"]
+    restart: "no"
+    profiles: [tools]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  core_api:
+    <<: *py
+    image: ${IMAGE_REPO}/awaaz-core_api:staging
+    depends_on: { postgres: { condition: service_healthy } }
+
+  outbox_relay:
+    <<: *py
+    image: ${IMAGE_REPO}/awaaz-core_api:staging
+    command: ["python", "-m", "core_api.outbox_relay"]
+
+  workers:
+    <<: *py
+    image: ${IMAGE_REPO}/awaaz-workers:staging
+
+  voice_agent:
+    <<: *py
+    image: ${IMAGE_REPO}/awaaz-voice_agent:staging
+    stop_grace_period: 10m # let live calls finish during deploys
+
+  dashboard:
+    image: ${IMAGE_REPO}/awaaz-dashboard:staging
+    restart: unless-stopped
+
+volumes: { pgdata: {}, redisdata: {}, temporaldata: {}, caddy_data: {} }
