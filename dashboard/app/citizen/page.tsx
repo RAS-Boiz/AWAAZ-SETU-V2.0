@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const SPEECH_AI_URL = process.env.NEXT_PUBLIC_SPEECH_AI_URL ?? "http://localhost:8200";
 const languages = [
   { code: "hi-IN", label: "हिन्दी", hello: "नमस्ते। अपनी समस्या बताइए।", place: "यह समस्या कहाँ है? कृपया जगह या नज़दीकी पहचान बताइए।", injury: "क्या इस समस्या से किसी को चोट लगी है? हाँ या नहीं बताइए।", confirm: "मैं आपकी शिकायत दोहरा रहा हूँ। क्या यह सही है? हाँ या नहीं बोलिए।", correction: "ठीक है, कृपया समस्या फिर से बताइए।", registered: (id: string) => `आपकी शिकायत दर्ज हो गई है। टिकट नंबर ${id}।`, readback: (issue: string, place: string, injury: string, id: string) => `आपकी शिकायत: ${issue}। जगह: ${place}। चोट की जानकारी: ${injury === "yes" ? "हाँ" : injury === "no" ? "नहीं" : injury}। टिकट नंबर ${id}।` },
   { code: "en-IN", label: "English", hello: "Hello. Please describe the civic problem.", place: "Where is this problem? Tell me the area or a nearby landmark.", injury: "Has anyone been injured because of this problem? Please say yes or no.", confirm: "Here is your complaint. Is this correct? Please say yes or no.", correction: "Okay. Please describe the problem again.", registered: (id: string) => `Your complaint is registered. Ticket number ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `Your complaint is ${issue}. Location: ${place}. Injury reported: ${injury}. Ticket number ${id}.` },
@@ -80,7 +81,7 @@ export default function CitizenCall() {
       utterance.onend = after ?? null;
       window.speechSynthesis.speak(utterance);
     };
-    void fetch("http://localhost:8200/speak", {
+    void fetch(`${SPEECH_AI_URL}/speak`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, language: languageRef.current.code }),
     }).then(async (response) => {
@@ -94,7 +95,7 @@ export default function CitizenCall() {
 
   const aiReply = useCallback(async (nextStep: Step, answer: string): Promise<string | null> => {
     try {
-      const response = await fetch("http://localhost:8200/dialogue", {
+      const response = await fetch(`${SPEECH_AI_URL}/dialogue`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           language: languageRef.current.code, step: nextStep, issue: issueRef.current,
@@ -206,7 +207,7 @@ export default function CitizenCall() {
             const form = new FormData();
             form.append("audio", blob, "answer.webm");
             form.append("language", autoDetectRef.current && stepRef.current === "issue" ? "unknown" : languageRef.current.code);
-            const response = await fetch("http://localhost:8200/transcribe", { method: "POST", body: form });
+            const response = await fetch(`${SPEECH_AI_URL}/transcribe`, { method: "POST", body: form });
             if (!response.ok) throw new Error(`Speech service returned ${response.status}`);
             const data = (await response.json()) as { text: string; language?: string };
             if (!data.text.trim()) throw new Error("No words were recognized");

@@ -72,6 +72,8 @@ services:
       MODEL_DEVICE: cpu
       COMPUTE_TYPE: int8
       MODEL_CACHE: /models
+      CORS_ORIGINS: ${SPEECH_CORS_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
     ports: ["8200:8200"]
     volumes: [whisper_models:/models]
 
@@ -79,7 +81,9 @@ services:
     restart: unless-stopped
     build:
       context: dashboard
-      args: { NEXT_PUBLIC_API_URL: "http://localhost:8000" } # baked in at build time
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_SPEECH_AI_URL: ${NEXT_PUBLIC_SPEECH_AI_URL:-http://localhost:8200}
     ports: ["${DASHBOARD_PORT:-3000}:3000"]
     depends_on: [core_api]
 

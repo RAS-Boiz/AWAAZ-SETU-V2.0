@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     sarvam_api_key: str = ""
     sarvam_chat_model: str = "sarvam-105b-conversations"
     sarvam_tts_model: str = "bulbul:v4-flash"
+    cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
 
 settings = Settings()

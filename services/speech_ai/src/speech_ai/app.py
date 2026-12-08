@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 app = FastAPI(title="Awaaz Setu Local Speech AI", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=settings.cors_origins,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )

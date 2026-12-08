@@ -54,7 +54,8 @@ or silence threshold.
 
 ### Optional Sarvam conversation AI
 
-Add `SARVAM_API_KEY` to the ignored `.env.local` file and rebuild/restart Compose
+Add `SARVAM_API_KEY` to the ignored root `.env` file (copy `.env.example` first)
+and rebuild/restart Compose
 to enable Saaras v4 for browser speech turns, Sarvam-105B Conversations for
 schema-constrained turn suggestions, and Bulbul v4 Flash for spoken browser
 replies. Without a key, speech uses local faster-whisper, dialogue uses guided
@@ -62,6 +63,18 @@ prompts, and playback uses browser speech. Saaras REST transcription runs once
 per utterance (not streaming partials) and is not yet connected to the Exotel
 stream. LLM output only suggests wording; the application retains the explicit
 confirmation gate before creating a ticket.
+
+### Shared or deployed browser access
+
+The dashboard's Core API and speech-service URLs are public browser endpoints
+and are baked into the dashboard image during its build. For a shared or
+deployed environment, set `NEXT_PUBLIC_API_URL` and
+`NEXT_PUBLIC_SPEECH_AI_URL` to the HTTPS URLs reachable by users before building
+the dashboard. Set `SPEECH_CORS_ORIGINS` to a JSON array containing the exact
+dashboard origin, for example `["https://awaaz.example.in"]`. Put
+`SARVAM_API_KEY` in the speech service's server-side secret/environment settings;
+never add it to a `NEXT_PUBLIC_*` variable or frontend code. Rebuild the
+dashboard whenever its public service URLs change.
 
 Make a fake call (no Exotel account needed):
 
