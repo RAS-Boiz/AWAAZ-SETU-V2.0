@@ -104,7 +104,7 @@ export default function CitizenCall() {
       });
       if (!response.ok) return null;
       const data = (await response.json()) as { reply: string; confidence: number };
-      return data.confidence >= 0.55 && data.reply.trim() ? data.reply : null;
+      return data.confidence >= 0.68 && data.reply.trim() ? data.reply : null;
     } catch { return null; }
   }, []);
 

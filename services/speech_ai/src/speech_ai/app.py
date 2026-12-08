@@ -108,13 +108,21 @@ async def dialogue(request: DialogueRequest) -> DialogueResult:
         "required": ["category", "location", "injury", "emergency", "intent", "confidence", "reply"],
         "additionalProperties": False,
     }
+    step_guidance = {
+        "issue": "Ask what civic problem the citizen wants to report. Do not ask for location yet.",
+        "place": "Ask only where the reported problem is. Request a nearby landmark, street, or area. Do not ask them to repeat the problem.",
+        "injury": "Ask only whether anyone was injured. Do not ask again for the problem or location.",
+        "confirm": "Read back the known problem, location, and injury answer, then ask for a clear yes or no. Do not introduce facts that the citizen did not provide.",
+    }.get(request.step, "Ask one short question for the next missing detail.")
     system = (
         "You are the multilingual intake assistant for Awaaz Setu, a civic complaint service. "
         "Understand the citizen's meaning across Indian languages, native scripts, and code-mixed speech. "
         "Keep the conversation in the requested language; do not ask the citizen to switch languages. "
         "Use simple, natural wording and ask only one short question at a time. If a transcript is "
         "unclear, ask the citizen to repeat or clarify instead of guessing or inventing facts. "
-        "Understand this turn in context. Ask only for the next missing item: problem, location, "
+        "The supplied step is authoritative: " + step_guidance + " "
+        + ("For English, use clear conversational Indian English, short sentences, familiar words, and no bureaucratic jargon. " if request.language == "en-IN" else "")
+        + "Understand this turn in context. Ask only for the next missing item: problem, location, "
         "whether anyone was injured, then read back the captured facts and ask for explicit confirmation. Never say "
         "a ticket was filed. Set emergency true for fire, electrocution, fallen live wires or "
         "immediate danger; reply that they should call India's 112 emergency number. Return only "
