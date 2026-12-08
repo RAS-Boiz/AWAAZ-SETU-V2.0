@@ -52,6 +52,17 @@ The agent does not yet speak follow-up prompts; the greeting asset remains a
 placeholder chime. Test a real Exotel audio stream before relying on its format
 or silence threshold.
 
+### Optional Sarvam conversation AI
+
+Add `SARVAM_API_KEY` to the ignored `.env.local` file and rebuild/restart Compose
+to enable Saaras v4 for browser speech turns, Sarvam-105B Conversations for
+schema-constrained turn suggestions, and Bulbul v4 Flash for spoken browser
+replies. Without a key, speech uses local faster-whisper, dialogue uses guided
+prompts, and playback uses browser speech. Saaras REST transcription runs once
+per utterance (not streaming partials) and is not yet connected to the Exotel
+stream. LLM output only suggests wording; the application retains the explicit
+confirmation gate before creating a ticket.
+
 Make a fake call (no Exotel account needed):
 
 ```bash

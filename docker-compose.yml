@@ -66,6 +66,7 @@ services:
   speech_ai:
     restart: unless-stopped
     build: { context: ., dockerfile: services/speech_ai/Dockerfile }
+    env_file: .env.local
     environment:
       MODEL_NAME: ${WHISPER_MODEL:-base}
       MODEL_DEVICE: cpu

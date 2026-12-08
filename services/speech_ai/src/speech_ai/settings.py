@@ -7,6 +7,9 @@ class Settings(BaseSettings):
     compute_type: str = "int8"
     model_cache: str = "/models"
     max_audio_bytes: int = 20_000_000
+    sarvam_api_key: str = ""
+    sarvam_chat_model: str = "sarvam-105b-conversations"
+    sarvam_tts_model: str = "bulbul:v4-flash"
 
 
 settings = Settings()
