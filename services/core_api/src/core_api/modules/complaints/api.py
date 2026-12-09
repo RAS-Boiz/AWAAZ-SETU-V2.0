@@ -3,11 +3,12 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaaz_contracts.events import EventEnvelope, EventType
-from awaaz_contracts.models import ComplaintCreated, CreateComplaint
+from awaaz_contracts.models import ComplaintCreated, CreateComplaint, LocationSource
 from core_api.db.models import Complaint, IdempotencyKey, Outbox, Ticket
 from core_api.db.session import get_session
 
@@ -37,12 +38,19 @@ async def create_complaint(
             db.add(ticket)
             await db.flush()  # assigns id and number (eager_defaults)
 
+            location = None
+            if body.lat is not None and body.lng is not None:
+                location = func.ST_GeogFromText(f"SRID=4326;POINT({body.lng} {body.lat})")
+
             complaint = Complaint(
                 ticket_id=ticket.id,
                 session_id=body.session_id,
                 caller_phone=body.caller_phone,
                 transcript=body.transcript,
                 lang=body.lang,
+                location_text=(body.place_text or "").strip() or None,
+                location=location,
+                location_source=LocationSource.GPS if location is not None else LocationSource.NONE,
             )
             db.add(complaint)
             await db.flush()

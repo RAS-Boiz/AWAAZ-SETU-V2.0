@@ -2,9 +2,17 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Sequence, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, Sequence, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.types import UserDefinedType
+
+
+class GeographyPoint(UserDefinedType[str]):
+    cache_ok = True
+
+    def get_col_spec(self, **kw: Any) -> str:
+        return "geography(Point, 4326)"
 
 
 class Base(DeclarativeBase):
@@ -43,12 +51,16 @@ class Ticket(Base):
 
 class Complaint(Base):
     __tablename__ = "complaints"
+    __table_args__ = (Index("ix_complaints_location", "location", postgresql_using="gist"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     ticket_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tickets.id"), index=True)
     session_id: Mapped[str] = mapped_column(String)
     caller_phone: Mapped[str] = mapped_column(String)  # week 2+: hash + encrypt
     transcript: Mapped[str] = mapped_column(Text, default="")
+    location_text: Mapped[str | None] = mapped_column(Text)
+    location: Mapped[str | None] = mapped_column(GeographyPoint())
+    location_source: Mapped[str] = mapped_column(String, server_default="none")
     lang: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

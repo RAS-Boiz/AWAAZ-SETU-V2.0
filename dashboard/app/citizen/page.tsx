@@ -67,6 +67,35 @@ export default function CitizenCall() {
   const stepRef = useRef<Step>("issue");
   const issueRef = useRef("");
   const placeRef = useRef("");
+  const positionRef = useRef<{ lat: number; lng: number } | null>(null);
+  const locationRequest = useRef(0);
+  const [locationStatus, setLocationStatus] = useState<"idle" | "loading" | "attached" | "unavailable">("idle");
+
+  const clearLocation = () => {
+    locationRequest.current++;
+    positionRef.current = null;
+    setLocationStatus("idle");
+  };
+
+  const attachLocation = () => {
+    if (!navigator.geolocation) {
+      setLocationStatus("unavailable");
+      return;
+    }
+    const request = ++locationRequest.current;
+    setLocationStatus("loading");
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        if (request !== locationRequest.current) return;
+        positionRef.current = { lat: coords.latitude, lng: coords.longitude };
+        setLocationStatus("attached");
+      },
+      () => {
+        if (request === locationRequest.current) setLocationStatus("unavailable");
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
+  };
   const injuryRef = useRef("");
   const sessionRef = useRef("");
   const languageRef = useRef<Language>(languages[0]);
@@ -113,13 +142,23 @@ export default function CitizenCall() {
   }, []);
 
   const submitComplaint = useCallback(async () => {
+    locationRequest.current++;
+    setLocationStatus((status) => status === "loading" ? "idle" : status);
     setPhase("submitting");
     const transcript = `Issue: ${issueRef.current}. Location: ${placeRef.current}. Injury reported: ${injuryRef.current}.`;
     try {
       const response = await fetch(`${API_URL}/complaints`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": `${sessionRef.current}-final` },
-        body: JSON.stringify({ session_id: sessionRef.current, caller_phone: "browser-demo", transcript, category: detectCategory(issueRef.current), lang: languageRef.current.code }),
+        body: JSON.stringify({
+          session_id: sessionRef.current,
+          caller_phone: "browser-demo",
+          transcript,
+          category: detectCategory(issueRef.current),
+          lang: languageRef.current.code,
+          place_text: placeRef.current.slice(0, 2000),
+          ...positionRef.current,
+        }),
       });
       if (!response.ok) throw new Error(`API returned ${response.status}`);
       const result = (await response.json()) as { ticket_number: string };
@@ -251,6 +290,7 @@ export default function CitizenCall() {
   submitRef.current = submitComplaint;
 
   const begin = () => {
+    clearLocation();
     issueRef.current = ""; placeRef.current = ""; injuryRef.current = "";
     setIssue(""); setPlace(""); setInjury(""); setLines([]); setTicketNumber("");
     sessionRef.current = `web_${crypto.randomUUID()}`;
@@ -260,6 +300,7 @@ export default function CitizenCall() {
   };
 
   const reset = () => {
+    clearLocation();
     stopRecording.current?.(); activeStream.current?.getTracks().forEach((track) => track.stop());
     window.speechSynthesis.cancel();
     autoDetectRef.current = true;
@@ -321,6 +362,25 @@ export default function CitizenCall() {
           <p className="mt-1">Issue: {issue || "waiting for your answer"} · Location: {place || "not asked yet"} · Injury: {injury || "not asked yet"}</p>
           <p className="mt-2">Conversation step: {step}</p>
         </div>}
+        {phase !== "idle" && phase !== "submitting" && phase !== "done" && (
+          <div className="mt-4 border-t border-slate-200 pt-4 text-sm">
+            <p className="mb-2 text-slate-600">If you’re at the issue, you can attach your device location.</p>
+            {locationStatus === "attached" || locationStatus === "loading" ? (
+              <button type="button" onClick={clearLocation} className="font-medium text-teal-800 underline">
+                {locationStatus === "attached" ? "Remove attached location" : "Cancel location lookup"}
+              </button>
+            ) : (
+              <button type="button" onClick={attachLocation} className="font-medium text-teal-800 underline">
+                Use my current location
+              </button>
+            )}
+            <p role="status" className="mt-2 text-slate-600">
+              {locationStatus === "attached" && "Device location attached."}
+              {locationStatus === "loading" && "Finding your location. You can submit without it."}
+              {locationStatus === "unavailable" && "Location unavailable. You can still file with the spoken place."}
+            </p>
+          </div>
+        )}
       </section>
       <p className="mt-5 text-xs leading-relaxed text-slate-500">Speech is recorded in short turns and transcribed by Saaras when configured, with local faster-whisper as the no-key fallback. Browser speech is used only as a fallback for agent playback. The ticket is created only after confirmation.</p>
     </main>
