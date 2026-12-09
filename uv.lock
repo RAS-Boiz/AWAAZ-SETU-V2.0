@@ -1219,6 +1219,7 @@ name = "workers"
 version = "0.1.0"
 source = { editable = "services/workers" }
 dependencies = [
+    { name = "asyncpg" },
     { name = "awaaz-contracts" },
     { name = "pydantic-settings" },
     { name = "redis" },
@@ -1227,6 +1228,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "asyncpg", specifier = ">=0.30" },
     { name = "awaaz-contracts", editable = "contracts" },
     { name = "pydantic-settings", specifier = ">=2.6" },
     { name = "redis", specifier = ">=5.2" },

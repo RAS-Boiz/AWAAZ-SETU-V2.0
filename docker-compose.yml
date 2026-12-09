@@ -50,9 +50,12 @@ services:
     restart: unless-stopped
     build: { context: ., dockerfile: services/workers/Dockerfile }
     env_file: .env.local
+    environment:
+      GEOCODER_PROVIDER: ${GEOCODER_PROVIDER:-bengaluru}
     depends_on:
       temporal: { condition: service_started }
       redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
 
   voice_agent:
     restart: unless-stopped

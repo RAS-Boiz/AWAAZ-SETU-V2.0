@@ -29,6 +29,7 @@ services:
 
   workers:
     environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the root .env file}
       TEMPORAL_ADDRESS: temporal:7233
       REDIS_URL: redis://redis:6379/0
 

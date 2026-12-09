@@ -83,7 +83,10 @@ export default function Home() {
               <td className="px-3 py-2 font-mono font-medium">{t.number}</td>
               <td className="px-3 py-2 capitalize">{t.category}</td>
               <td className="px-3 py-2">{t.status}</td>
-              <td className="px-3 py-2">{t.place_text || (t.lat != null && t.lng != null ? "Device location" : "Unlocated")}</td>
+              <td className="px-3 py-2">
+                {t.place_text || (t.lat != null && t.lng != null ? "Device location" : "Unlocated")}
+                {t.location_source === "geocoded" && <span className="block text-xs text-slate-500">Approximate area</span>}
+              </td>
               <td className="px-3 py-2">{t.reporter_count}</td>
               <td className="px-3 py-2">{new Date(t.created_at).toLocaleString("en-IN")}</td>
             </tr>

@@ -104,6 +104,17 @@ developer's Core API and tickets run locally. Enter the token again before
 recreating the dashboard container. The Free Render service can take about
 a minute to wake up after inactivity.
 
+### Try approximate Bengaluru locations
+
+Start the full Compose stack so the outbox relay and Temporal worker are running.
+File a new complaint at `http://localhost:3000/citizen` and say a supported area
+such as “Indiranagar, Bengaluru”, “Koramangala”, or “HSR Layout” for the place.
+The citizen confirmation and the officer dashboard's Map view show the area's
+approximate point after the worker processes the ticket. Attached device
+coordinates take precedence. Unmatched places remain in the ticket table.
+Set `GEOCODER_PROVIDER=disabled` in the root
+`.env` to turn off the offline Bengaluru lookup.
+
 Make a fake call (no Exotel account needed):
 
 ```bash

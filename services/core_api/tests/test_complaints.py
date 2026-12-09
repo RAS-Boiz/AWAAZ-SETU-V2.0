@@ -77,3 +77,13 @@ async def test_rejects_incomplete_coordinates(client):
         "/complaints", json=BODY | {"lat": 12.9763}, headers={"Idempotency-Key": "partial"}
     )
     assert response.status_code == 422
+
+
+async def test_ticket_filter_returns_only_the_registered_complaint(client):
+    first = await client.post("/complaints", json=BODY, headers={"Idempotency-Key": "first"})
+    await client.post("/complaints", json=BODY, headers={"Idempotency-Key": "second"})
+
+    ticket_id = first.json()["ticket_id"]
+    response = await client.get("/tickets", params={"ticket_id": ticket_id})
+    assert response.status_code == 200
+    assert [ticket["id"] for ticket in response.json()] == [ticket_id]

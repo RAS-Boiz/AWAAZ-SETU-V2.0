@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import ComplaintLocation from "./complaint-location";
 import { useCallback, useRef, useState } from "react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -61,6 +62,7 @@ export default function CitizenCall() {
   const [lines, setLines] = useState<ChatLine[]>([]);
   const [message, setMessage] = useState("Start a voice report to talk with the agent.");
   const [ticketNumber, setTicketNumber] = useState("");
+  const [ticketId, setTicketId] = useState("");
   const recorder = useRef<MediaRecorder | null>(null);
   const activeStream = useRef<MediaStream | null>(null);
   const stopRecording = useRef<(() => void) | null>(null);
@@ -161,8 +163,9 @@ export default function CitizenCall() {
         }),
       });
       if (!response.ok) throw new Error(`API returned ${response.status}`);
-      const result = (await response.json()) as { ticket_number: string };
+      const result = (await response.json()) as { ticket_number: string; ticket_id: string };
       setTicketNumber(result.ticket_number);
+      setTicketId(result.ticket_id);
       setPhase("done");
       const confirmation = languageRef.current.registered(result.ticket_number);
       setMessage(confirmation);
@@ -248,6 +251,7 @@ export default function CitizenCall() {
           try {
             const form = new FormData();
             form.append("audio", blob, "answer.webm");
+            if (stepRef.current === "place") form.append("context", "bengaluru_location");
             form.append("language", autoDetectRef.current && stepRef.current === "issue" ? "unknown" : languageRef.current.code);
             const response = await fetch(`${SPEECH_AI_URL}/transcribe`, {
               method: "POST", headers: speechHeaders, body: form,
@@ -356,6 +360,9 @@ export default function CitizenCall() {
         {phase === "submitting" && <button disabled className="rounded-xl bg-slate-300 px-5 py-3 font-semibold">Registering complaint…</button>}
         {phase === "done" && <div className="flex flex-wrap items-center gap-3"><p className="rounded-xl bg-emerald-50 p-4 font-semibold text-emerald-900">Ticket {ticketNumber} registered.</p><button onClick={() => speak(languageRef.current.readback(issueRef.current, placeRef.current, injuryRef.current, ticketNumber))} className="rounded-xl border border-teal-800 px-5 py-3 font-semibold text-teal-900">Repeat complaint aloud</button><button onClick={reset} className="rounded-xl border border-slate-300 px-5 py-3 font-semibold">Start another report</button></div>}
         {phase === "listening" && <button onClick={() => stopRecording.current?.()} className="ml-3 rounded-xl border border-slate-300 px-5 py-3 font-semibold">Stop listening</button>}
+        {phase === "done" && ticketId && (
+          <ComplaintLocation key={ticketId} apiUrl={API_URL} ticketId={ticketId} />
+        )}
 
         {phase !== "idle" && <div className="mt-6 border-t border-slate-200 pt-4 text-sm text-slate-600">
           <p className="font-semibold text-slate-800">Complaint details captured</p>
@@ -364,6 +371,20 @@ export default function CitizenCall() {
         </div>}
         {phase !== "idle" && phase !== "submitting" && phase !== "done" && (
           <div className="mt-4 border-t border-slate-200 pt-4 text-sm">
+            {(step === "injury" || step === "confirm") && (
+              <label className="mb-4 block">
+                <span className="font-medium text-slate-800">Check or correct the reported place</span>
+                <input
+                  value={place}
+                  maxLength={2000}
+                  onChange={(event) => {
+                    placeRef.current = event.target.value;
+                    setPlace(event.target.value);
+                  }}
+                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </label>
+            )}
             <p className="mb-2 text-slate-600">If you’re at the issue, you can attach your device location.</p>
             {locationStatus === "attached" || locationStatus === "loading" ? (
               <button type="button" onClick={clearLocation} className="font-medium text-teal-800 underline">

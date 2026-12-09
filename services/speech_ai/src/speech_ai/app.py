@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from awaaz_contracts.bengaluru import SPEECH_KEYTERMS
 from speech_ai.settings import settings
 
 logging.basicConfig(level=logging.INFO)
@@ -189,6 +190,7 @@ async def speak(request: SpeakRequest) -> Response:
 async def transcribe(
     audio: UploadFile = File(...),
     language: str | None = Form(default=None),
+    context: str | None = Form(default=None),
 ) -> Transcription:
     """Prefer Sarvam Saaras when configured; otherwise use local faster-whisper."""
     suffix = Path(audio.filename or "audio.wav").suffix or ".wav"
@@ -198,11 +200,15 @@ async def transcribe(
     if len(data) > settings.max_audio_bytes:
         raise HTTPException(status_code=413, detail="Audio file exceeds the 20 MB limit")
 
+    bengaluru_location = context == "bengaluru_location"
     try:
         if settings.sarvam_api_key:
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(25.0, connect=3.0)) as client:
                     transcription_data = {"model": "saaras:v4", "mode": "transcribe"}
+                    if bengaluru_location:
+                        transcription_data["mode"] = "codemix"
+                        transcription_data["keyterms"] = json.dumps(SPEECH_KEYTERMS, ensure_ascii=False)
                     # Saaras detects the language when no code is supplied. This
                     # is used for the first turn of an automatically detected call.
                     if language and language.lower() not in {"unknown", "auto"}:
@@ -239,6 +245,7 @@ async def transcribe(
                     language=(language.split("-")[0] if language and language != "unknown" else None),
                     vad_filter=True,
                     beam_size=1,
+                    hotwords=", ".join(SPEECH_KEYTERMS) if bengaluru_location else None,
                 )
                 text = " ".join(segment.text.strip() for segment in segments).strip()
                 return text, info.language, info.language_probability, info.duration
