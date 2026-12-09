@@ -1,0 +1,70 @@
+services:
+  postgres:
+    ports: !override []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env file}
+
+  redis:
+    ports: !override []
+
+  temporal:
+    ports: !override []
+
+  migrate:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the root .env file}
+
+  core_api:
+    ports: !override []
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the root .env file}
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: ${APP_CORS_ORIGINS:?Set APP_CORS_ORIGINS in the root .env file}
+      VOICE_WSS_BASE: wss://${VOICE_DOMAIN}/ws
+
+  outbox_relay:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the root .env file}
+      REDIS_URL: redis://redis:6379/0
+
+  workers:
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      REDIS_URL: redis://redis:6379/0
+
+  voice_agent:
+    ports: !override []
+    environment:
+      CORE_API_URL: http://core_api:8000
+      SPEECH_AI_URL: http://speech_ai:8200
+
+  speech_ai:
+    ports: !override []
+
+  dashboard:
+    ports: !override []
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in the root .env file}
+      API_DOMAIN: ${API_DOMAIN:?Set API_DOMAIN in the root .env file}
+      SPEECH_DOMAIN: ${SPEECH_DOMAIN:?Set SPEECH_DOMAIN in the root .env file}
+      VOICE_DOMAIN: ${VOICE_DOMAIN:?Set VOICE_DOMAIN in the root .env file}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - dashboard
+      - core_api
+      - speech_ai
+      - voice_agent
+
+volumes:
+  caddy_data:
+  caddy_config:
