@@ -30,6 +30,10 @@ async def test_unknown_or_ambiguous_place_remains_unlocated(place: str) -> None:
         ("Near Majestic bus stand, Bengaluru", 12.978, 77.573),
         ("Marathali, Bangalore", 12.956, 77.701),
         ("Near the lake in Bellandur, Bengaluru", 12.927, 77.679),
+        ("Bengaluru, Belandur.", 12.927, 77.679),
+        ("Belandur, Bengaluru.", 12.927, 77.679),
+        ("Area is Belandur, Bengaluru.", 12.927, 77.679),
+        ("My location is near Belandur, Bangalore.", 12.927, 77.679),
     ],
 )
 async def test_recognizes_spoken_place_variants(place: str, lat: float, lng: float) -> None:

@@ -34,7 +34,15 @@ AREAS = (
         "Bellandur",
         12.927,
         77.679,
-        ("bellanduru", "bellan dur", "பெல்லந்தூர்", "பெல்லந்துர்", "பெல்லந்தூரில்", "ಬೆಳ್ಳಂದೂರು"),
+        (
+            "belandur",
+            "bellanduru",
+            "bellan dur",
+            "பெல்லந்தூர்",
+            "பெல்லந்துர்",
+            "பெல்லந்தூரில்",
+            "ಬೆಳ್ಳಂದೂರು",
+        ),
     ),
     Area(
         "HSR Layout",
@@ -115,6 +123,7 @@ AREA_PHRASE = re.compile(
 
 def match_area(place_text: str) -> Area | None:
     place = normalize(place_text)
+    place = re.sub(r"^(?:(?:my|the) )?(?:area|location|landmark) is ", "", place)
     place = re.sub(r"^(?:near|nearby|around|at|in) ", "", place)
     place = re.sub(rf"^{CITY} ", "", place)
     place = re.sub(rf" (?:in )?{CITY}(?: karnataka(?: india)?)?$", "", place)
