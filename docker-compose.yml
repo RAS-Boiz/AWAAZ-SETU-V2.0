@@ -84,7 +84,10 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
         NEXT_PUBLIC_SPEECH_AI_URL: ${NEXT_PUBLIC_SPEECH_AI_URL:-http://localhost:8200}
-    ports: ["${DASHBOARD_PORT:-3000}:3000"]
+    environment:
+      SHARED_SPEECH_URL: ${SHARED_SPEECH_URL:-}
+      SPEECH_TEAM_TOKEN: ${SPEECH_TEAM_TOKEN:-}
+    ports: ["${DASHBOARD_BIND_HOST_PORT:-${DASHBOARD_PORT:-3000}}:3000"]
     depends_on: [core_api]
 
 volumes:

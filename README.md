@@ -76,6 +76,34 @@ dashboard origin, for example `["https://awaaz.example.in"]`. Put
 never add it to a `NEXT_PUBLIC_*` variable or frontend code. Rebuild the
 dashboard whenever its public service URLs change.
 
+### Temporary shared Sarvam service for developers
+
+The root `render.yaml` defines an `awaazsetu` Render Blueprint. From Render,
+create a Blueprint linked to `feature/AWAAZ-SETU-V2.0-layer-4` after the file is
+pushed. Enter `SARVAM_API_KEY` in Render when prompted. Render generates a
+separate `SPEECH_TEAM_TOKEN`. Share that token with teammates privately along
+with the deployed HTTPS URL from Render. Open `/healthz` on that URL to check
+that `sarvam_configured` is true.
+
+Each teammate runs the following from their updated clone in PowerShell.
+Replace the example URL if Render assigns a different hostname.
+
+```powershell
+$env:SHARED_SPEECH_URL = "https://awaazsetu.onrender.com/"
+$env:SPEECH_TEAM_TOKEN = Read-Host "Shared speech team token" -MaskInput
+$env:NEXT_PUBLIC_SPEECH_AI_URL = "/api/shared-speech"
+$env:DASHBOARD_BIND_HOST_PORT = "127.0.0.1:3000"
+docker compose up -d --build
+Remove-Item Env:SPEECH_TEAM_TOKEN
+```
+
+Use PowerShell 7 for `Read-Host -MaskInput`. Open
+`http://localhost:3000/citizen` and test with a sample complaint. The local
+dashboard forwards speech requests to Render using the team token. Each
+developer's Core API and tickets run locally. Enter the token again before
+recreating the dashboard container. The Free Render service can take about
+a minute to wake up after inactivity.
+
 Make a fake call (no Exotel account needed):
 
 ```bash

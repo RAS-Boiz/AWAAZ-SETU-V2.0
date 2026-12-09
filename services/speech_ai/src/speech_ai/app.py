@@ -5,10 +5,12 @@ import json
 import logging
 import tempfile
 from pathlib import Path
+from secrets import compare_digest
+from typing import Annotated
 
 from faster_whisper import WhisperModel
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -27,6 +29,15 @@ app.add_middleware(
 model: WhisperModel | None = None
 model_lock = asyncio.Lock()
 SARVAM_API = "https://api.sarvam.ai"
+
+if settings.speech_require_team_token and not settings.speech_team_token.strip():
+    raise RuntimeError("SPEECH_TEAM_TOKEN is required")
+
+
+def require_team_token(authorization: Annotated[str, Header()] = "") -> None:
+    token = settings.speech_team_token
+    if token and not compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+        raise HTTPException(status_code=401, detail="Invalid team token")
 
 
 class DialogueRequest(BaseModel):
@@ -86,7 +97,7 @@ async def healthz() -> dict[str, str | bool]:
     }
 
 
-@app.post("/dialogue", response_model=DialogueResult)
+@app.post("/dialogue", response_model=DialogueResult, dependencies=[Depends(require_team_token)])
 async def dialogue(request: DialogueRequest) -> DialogueResult:
     """Interpret one turn and suggest a reply; the app still gates all writes."""
     if not settings.sarvam_api_key:
@@ -155,7 +166,7 @@ async def dialogue(request: DialogueRequest) -> DialogueResult:
         raise HTTPException(status_code=502, detail="AI assistant is temporarily unavailable") from exc
 
 
-@app.post("/speak")
+@app.post("/speak", dependencies=[Depends(require_team_token)])
 async def speak(request: SpeakRequest) -> Response:
     """Return Sarvam Bulbul audio when configured; otherwise report key-not-set."""
     if not settings.sarvam_api_key:
@@ -174,7 +185,7 @@ async def speak(request: SpeakRequest) -> Response:
         raise HTTPException(status_code=502, detail="Speech synthesis is temporarily unavailable") from exc
 
 
-@app.post("/transcribe", response_model=Transcription)
+@app.post("/transcribe", response_model=Transcription, dependencies=[Depends(require_team_token)])
 async def transcribe(
     audio: UploadFile = File(...),
     language: str | None = Form(default=None),
