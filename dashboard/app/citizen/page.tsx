@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useRef, useState } from "react";
 import { confirmationAnswer, correctedPlace, injuryAnswer, injuryQuestionAnswer } from "./answers";
 import ComplaintLocation from "./complaint-location";
+import { createTurnRecorderTiming } from "./recording";
 
 const TicketMap = dynamic(() => import("../ticket-map"), { ssr: false });
 
@@ -52,6 +53,7 @@ export default function CitizenCall() {
   const [language, setLanguage] = useState<Language>(languages[0]);
   const [autoDetectLanguage, setAutoDetectLanguage] = useState(true);
   const [phase, setPhase] = useState<Phase>("idle");
+  const [recording, setRecording] = useState(false);
   const [step, setStep] = useState<Step>("issue");
   const [issue, setIssue] = useState("");
   const [place, setPlace] = useState("");
@@ -265,46 +267,68 @@ export default function CitizenCall() {
 
   const listen = useCallback((prompt: string) => {
     setPhase("listening"); setMessage(prompt); setLines((old) => [...old, { role: "agent", text: prompt }]);
+    const currentStep = stepRef.current;
     const startRecording = async () => {
+      let stream: MediaStream | undefined;
+      let context: AudioContext | undefined;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        activeStream.current = stream;
-        const recorderInstance = new MediaRecorder(stream);
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (submittedRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        const microphone = stream;
+        activeStream.current = microphone;
+        const recorderInstance = new MediaRecorder(microphone);
         recorder.current = recorderInstance;
         const chunks: BlobPart[] = [];
         recorderInstance.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-        let hasSpeech = false;
-        let quietFrom = 0;
-        let startedAt = Date.now();
-        const context = new AudioContext();
-        const analyser = context.createAnalyser();
+        const timing = createTurnRecorderTiming(currentStep === "issue" || currentStep === "place");
+        let endReason: ReturnType<typeof timing.observe> = null;
+        context = new AudioContext();
+        const audioContext = context;
+        const analyser = audioContext.createAnalyser();
         analyser.fftSize = 1024;
-        context.createMediaStreamSource(stream).connect(analyser);
+        audioContext.createMediaStreamSource(microphone).connect(analyser);
         const samples = new Uint8Array(analyser.fftSize);
         let timer = 0;
+        let startedAt = 0;
         const watchSilence = () => {
+          if (recorderInstance.state !== "recording") return;
           analyser.getByteTimeDomainData(samples);
           let power = 0;
           for (const value of samples) { const centered = (value - 128) / 128; power += centered * centered; }
           const rms = Math.sqrt(power / samples.length);
-          if (rms > 0.035) { hasSpeech = true; quietFrom = 0; }
-          else if (hasSpeech) { if (!quietFrom) quietFrom = Date.now(); if (Date.now() - quietFrom > 1100) { recorderInstance.stop(); return; } }
-          if (Date.now() - startedAt > 15000) { recorderInstance.stop(); return; }
+          endReason = timing.observe(performance.now() - startedAt, rms);
+          if (endReason) { recorderInstance.stop(); return; }
           timer = window.setTimeout(watchSilence, 120);
         };
         recorderInstance.onstop = async () => {
           window.clearTimeout(timer);
-          stream.getTracks().forEach((track) => track.stop()); activeStream.current = null;
-          await context.close();
+          microphone.getTracks().forEach((track) => track.stop());
+          if (recorder.current !== recorderInstance) {
+            await audioContext.close();
+            return;
+          }
+          recorder.current = null;
+          activeStream.current = null;
+          stopRecording.current = null;
+          setRecording(false);
+          await audioContext.close();
           if (submittedRef.current) return;
+          if (endReason === "time-limit") {
+            setPhase("error");
+            setMessage("The recording reached its limit while you were speaking. Tap Continue and try again with a shorter answer.");
+            return;
+          }
           const blob = new Blob(chunks, { type: recorderInstance.mimeType || "audio/webm" });
-          if (!hasSpeech || blob.size < 1200) { setPhase("error"); setMessage("I didn’t hear speech. Tap Continue and try again, speaking closer to the microphone."); return; }
+          if (endReason === "no-speech" || !blob.size) { setPhase("error"); setMessage("I didn’t hear speech. Tap Continue and try again, speaking closer to the microphone."); return; }
           setPhase("transcribing"); setMessage("I heard you. Transcribing your answer…");
           try {
             const form = new FormData();
             form.append("audio", blob, "answer.webm");
-            if (stepRef.current === "place") form.append("context", "bengaluru_location");
-            form.append("language", autoDetectRef.current && stepRef.current === "issue" ? "unknown" : languageRef.current.code);
+            if (currentStep === "place") form.append("context", "bengaluru_location");
+            form.append("language", autoDetectRef.current && currentStep === "issue" ? "unknown" : languageRef.current.code);
             const response = await fetch(`${SPEECH_AI_URL}/transcribe`, {
               method: "POST", headers: speechHeaders, body: form,
             });
@@ -331,10 +355,15 @@ export default function CitizenCall() {
           }
         };
         recorderInstance.start(250);
-        startedAt = Date.now();
-        watchSilence();
+        startedAt = performance.now();
         stopRecording.current = () => { if (recorderInstance.state !== "inactive") recorderInstance.stop(); };
+        setRecording(true);
+        watchSilence();
       } catch (error) {
+        stream?.getTracks().forEach((track) => track.stop());
+        if (context) void context.close().catch(() => undefined);
+        activeStream.current = null;
+        setRecording(false);
         setPhase("error");
         setMessage(`Microphone unavailable: ${error instanceof Error ? error.message : "allow microphone access and retry"}`);
       }
@@ -361,6 +390,7 @@ export default function CitizenCall() {
     clearLocation();
     stopRecording.current?.(); activeStream.current?.getTracks().forEach((track) => track.stop());
     window.speechSynthesis.cancel();
+    setRecording(false);
     autoDetectRef.current = true;
     setAutoDetectLanguage(true);
     languageRef.current = languages[0];
@@ -407,7 +437,7 @@ export default function CitizenCall() {
           </div>)}
         </div>
 
-        {phase === "listening" && <div className="mb-4 flex items-center gap-3 rounded-xl bg-amber-50 p-3 text-amber-950"><span className="h-3 w-3 animate-pulse rounded-full bg-amber-500" />Listening… pause when you finish speaking.</div>}
+        {phase === "listening" && <div className="mb-4 flex items-center gap-3 rounded-xl bg-amber-50 p-3 text-amber-950"><span className="h-3 w-3 animate-pulse rounded-full bg-amber-500" />{recording ? "Listening. Speak naturally, or tap Finish answer when you’re done." : "Getting ready to listen…"}</div>}
         {phase === "transcribing" && <div className="mb-4 flex items-center gap-3 rounded-xl bg-sky-50 p-3 text-sky-950"><span className="h-3 w-3 animate-pulse rounded-full bg-sky-500" />Transcribing your answer…</div>}
         {phase === "idle" && <button onClick={begin} className="rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white hover:bg-teal-900">Start conversation</button>}
         {phase === "error" && <div className="flex flex-wrap gap-3"><p className="basis-full text-sm text-rose-700">{message}</p><button onClick={continueAfterError} className="rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white">Continue conversation</button></div>}
@@ -438,7 +468,7 @@ export default function CitizenCall() {
         {step === "confirm" && phase === "listening" && <button onClick={() => void submitComplaint()} className="ml-3 rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white">Confirm and register</button>}
         {phase === "submitting" && <button disabled className="rounded-xl bg-slate-300 px-5 py-3 font-semibold">Registering complaint…</button>}
         {phase === "done" && <div className="flex flex-wrap items-center gap-3"><p className="rounded-xl bg-emerald-50 p-4 font-semibold text-emerald-900">Ticket {ticketNumber} registered.</p><button onClick={() => speak(languageRef.current.readback(issueRef.current, placeRef.current, injuryRef.current, ticketNumber))} className="rounded-xl border border-teal-800 px-5 py-3 font-semibold text-teal-900">Repeat complaint aloud</button><button onClick={reset} className="rounded-xl border border-slate-300 px-5 py-3 font-semibold">Start another report</button></div>}
-        {phase === "listening" && <button onClick={() => stopRecording.current?.()} className="ml-3 rounded-xl border border-slate-300 px-5 py-3 font-semibold">Stop listening</button>}
+        {phase === "listening" && recording && <button onClick={() => stopRecording.current?.()} className="ml-3 rounded-xl border border-slate-300 px-5 py-3 font-semibold">Finish answer</button>}
         {phase === "done" && ticketId && (
           <ComplaintLocation key={ticketId} apiUrl={API_URL} ticketId={ticketId} />
         )}
