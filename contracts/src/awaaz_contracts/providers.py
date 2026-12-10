@@ -42,3 +42,12 @@ class Messaging(Protocol):
 
 class GovernmentPortal(Protocol):
     async def create_draft(self, complaint_id: str, content: str) -> str: ...
+
+
+class GeocodedPoint(BaseModel):
+    lat: float
+    lng: float
+
+
+class Geocoder(Protocol):
+    async def geocode(self, place_text: str) -> GeocodedPoint | None: ...

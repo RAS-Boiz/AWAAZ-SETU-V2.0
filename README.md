@@ -58,6 +58,69 @@ The agent does not yet speak follow-up prompts; the greeting asset remains a
 placeholder chime. Test a real Exotel audio stream before relying on its format
 or silence threshold.
 
+### Optional Sarvam conversation AI
+
+Add `SARVAM_API_KEY` to the ignored root `.env` file (copy `.env.example` first)
+and rebuild/restart Compose
+to enable Saaras v4 for browser speech turns, Sarvam-105B Conversations for
+schema-constrained turn suggestions, and Bulbul v4 Flash for spoken browser
+replies. Without a key, speech uses local faster-whisper, dialogue uses guided
+prompts, and playback uses browser speech. Saaras REST transcription runs once
+per utterance (not streaming partials) and is not yet connected to the Exotel
+stream. LLM output only suggests wording; the application retains the explicit
+confirmation gate before creating a ticket.
+
+### Shared or deployed browser access
+
+The dashboard's Core API and speech-service URLs are public browser endpoints
+and are baked into the dashboard image during its build. For a shared or
+deployed environment, set `NEXT_PUBLIC_API_URL` and
+`NEXT_PUBLIC_SPEECH_AI_URL` to the HTTPS URLs reachable by users before building
+the dashboard. Set `SPEECH_CORS_ORIGINS` to a JSON array containing the exact
+dashboard origin, for example `["https://awaaz.example.in"]`. Put
+`SARVAM_API_KEY` in the speech service's server-side secret/environment settings;
+never add it to a `NEXT_PUBLIC_*` variable or frontend code. Rebuild the
+dashboard whenever its public service URLs change.
+
+### Temporary shared Sarvam service for developers
+
+The root `render.yaml` defines an `awaazsetu` Render Blueprint. From Render,
+create a Blueprint linked to `feature/AWAAZ-SETU-V2.0-layer-4` after the file is
+pushed. Enter `SARVAM_API_KEY` in Render when prompted. Render generates a
+separate `SPEECH_TEAM_TOKEN`. Share that token with teammates privately along
+with the deployed HTTPS URL from Render. Open `/healthz` on that URL to check
+that `sarvam_configured` is true.
+
+Each teammate runs the following from their updated clone in PowerShell.
+Replace the example URL if Render assigns a different hostname.
+
+```powershell
+$env:SHARED_SPEECH_URL = "https://awaazsetu.onrender.com/"
+$env:SPEECH_TEAM_TOKEN = Read-Host "Shared speech team token" -MaskInput
+$env:NEXT_PUBLIC_SPEECH_AI_URL = "/api/shared-speech"
+$env:DASHBOARD_BIND_HOST_PORT = "127.0.0.1:3000"
+docker compose up -d --build
+Remove-Item Env:SPEECH_TEAM_TOKEN
+```
+
+Use PowerShell 7 for `Read-Host -MaskInput`. Open
+`http://localhost:3000/citizen` and test with a sample complaint. The local
+dashboard forwards speech requests to Render using the team token. Each
+developer's Core API and tickets run locally. Enter the token again before
+recreating the dashboard container. The Free Render service can take about
+a minute to wake up after inactivity.
+
+### Try approximate Bengaluru locations
+
+Start the full Compose stack so the outbox relay and Temporal worker are running.
+File a new complaint at `http://localhost:3000/citizen` and say a supported area
+such as “Indiranagar, Bengaluru”, “Koramangala”, or “HSR Layout” for the place.
+The citizen confirmation and the officer dashboard's Map view show the area's
+approximate point after the worker processes the ticket. Attached device
+coordinates take precedence. Unmatched places remain in the ticket table.
+Set `GEOCODER_PROVIDER=disabled` in the root
+`.env` to turn off the offline Bengaluru lookup.
+
 Make a fake call (no Exotel account needed):
 
 ```bash
