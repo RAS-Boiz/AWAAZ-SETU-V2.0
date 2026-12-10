@@ -1,12 +1,15 @@
 """HTTP adapter around faster-whisper. Model loading is lazy and reused."""
 
 import asyncio
+import base64
+import io
 import json
 import logging
 import tempfile
+import wave
 from pathlib import Path
 from secrets import compare_digest
-from typing import Annotated
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -30,6 +33,7 @@ app.add_middleware(
 model: WhisperModel | None = None
 model_lock = asyncio.Lock()
 SARVAM_API = "https://api.sarvam.ai"
+sarvam_transport: httpx.AsyncBaseTransport | None = None  # tests swap in a MockTransport
 
 if settings.speech_require_team_token and not settings.speech_team_token.strip():
     raise RuntimeError("SPEECH_TEAM_TOKEN is required")
@@ -226,6 +230,49 @@ async def speak(request: SpeakRequest) -> Response:
         raise HTTPException(
             status_code=502, detail="Speech synthesis is temporarily unavailable"
         ) from exc
+
+
+class SpeakPcmRequest(SpeakRequest):
+    sample_rate: Literal[8000, 16000] = 8000
+
+
+@app.post("/speak/pcm", dependencies=[Depends(require_team_token)])
+async def speak_pcm(request: SpeakPcmRequest) -> Response:
+    """Bulbul speech as raw 16-bit mono PCM at `sample_rate`: ready for a phone stream."""
+    if not settings.sarvam_api_key:
+        raise HTTPException(status_code=503, detail="SARVAM_API_KEY is not set")
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(10.0, connect=2.0), transport=sarvam_transport
+        ) as client:
+            response = await client.post(
+                f"{SARVAM_API}/text-to-speech",
+                headers={"api-subscription-key": settings.sarvam_api_key},
+                json={
+                    "text": request.text,
+                    "target_language_code": request.language,
+                    "model": settings.sarvam_tts_model,
+                    "speech_sample_rate": request.sample_rate,
+                },
+            )
+            response.raise_for_status()
+            with wave.open(io.BytesIO(base64.b64decode(response.json()["audios"][0]))) as w:
+                if (w.getframerate(), w.getsampwidth(), w.getnchannels()) != (
+                    request.sample_rate,
+                    2,
+                    1,
+                ):
+                    raise ValueError(
+                        f"unexpected audio: {w.getframerate()} Hz, {w.getsampwidth() * 8}-bit, "
+                        f"{w.getnchannels()} channels"
+                    )
+                pcm = w.readframes(w.getnframes())
+    except (httpx.HTTPError, KeyError, IndexError, ValueError, wave.Error, EOFError) as exc:
+        log.exception("Sarvam phone speech synthesis failed")
+        raise HTTPException(
+            status_code=502, detail="Speech synthesis is temporarily unavailable"
+        ) from exc
+    return Response(content=pcm, media_type=f"audio/L16;rate={request.sample_rate};channels=1")
 
 
 @app.post("/transcribe", response_model=Transcription, dependencies=[Depends(require_team_token)])

@@ -1,0 +1,135 @@
+"""Everything the voice agent calls over HTTP: speech_ai and the Core API.
+
+Every call has a timeout. Callers in app.py treat a failure as "nothing heard / not understood"
+so the conversation goes on (a question is asked again) rather than going silent.
+Tests swap `core_api_transport` / `speech_transport` for httpx.MockTransport, or monkeypatch
+the functions themselves.
+"""
+
+import logging
+from collections import OrderedDict
+
+import httpx
+
+from awaaz_contracts.models import (
+    ComplaintCreated,
+    CreateComplaint,
+    GeoResolveResult,
+    LandmarkMatch,
+    UnderstandResult,
+)
+from voice_agent.audio import to_wav
+from voice_agent.settings import settings
+
+log = logging.getLogger("voice_agent")
+
+core_api_transport: httpx.AsyncBaseTransport | None = None
+speech_transport: httpx.AsyncBaseTransport | None = None
+
+_TTS_CACHE: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+_TTS_CACHE_SIZE = 256  # the fixed prompts plus recent read-backs
+
+
+def _core(timeout: float) -> httpx.AsyncClient:
+    headers = {}
+    if settings.core_api_service_token:
+        headers["Authorization"] = f"Bearer {settings.core_api_service_token}"
+    return httpx.AsyncClient(
+        base_url=settings.core_api_url,
+        headers=headers,
+        timeout=timeout,
+        transport=core_api_transport,
+    )
+
+
+def _speech(timeout: float) -> httpx.AsyncClient:
+    token = settings.speech_team_token
+    return httpx.AsyncClient(
+        base_url=settings.speech_ai_url,
+        headers={"Authorization": f"Bearer {token}"} if token else {},
+        timeout=timeout,
+        transport=speech_transport,
+    )
+
+
+async def transcribe(audio: bytes) -> str:
+    """Sarvam speech-to-text through speech_ai (which falls back to Whisper by itself)."""
+    async with _speech(settings.stt_timeout_s) as c:
+        r = await c.post(
+            "/transcribe",
+            files={"audio": ("utterance.wav", to_wav(audio), "audio/wav")},
+            data={"language": settings.speech_language, "context": "bengaluru_location"},
+        )
+        r.raise_for_status()
+        return str(r.json().get("text", "")).strip()
+
+
+async def speak(text: str) -> bytes:
+    """Bulbul text-to-speech as 8 kHz 16-bit mono PCM, ready to stream. Cached by text."""
+    key = (settings.speech_language, text)
+    if (hit := _TTS_CACHE.get(key)) is not None:
+        _TTS_CACHE.move_to_end(key)
+        return hit
+    async with _speech(settings.tts_timeout_s) as c:
+        r = await c.post("/speak/pcm", json={"text": text, "language": settings.speech_language})
+        r.raise_for_status()
+        pcm = r.content[: len(r.content) - len(r.content) % 2]
+    if not pcm:
+        raise ValueError("speech_ai returned no audio")
+    _TTS_CACHE[key] = pcm
+    if len(_TTS_CACHE) > _TTS_CACHE_SIZE:
+        _TTS_CACHE.popitem(last=False)
+    return pcm
+
+
+async def understand(text: str, collected: dict[str, object]) -> UnderstandResult:
+    async with _core(settings.understand_timeout_s) as c:
+        r = await c.post(
+            "/understand",
+            json={"text": text, "lang": settings.speech_language, "collected": collected},
+        )
+        r.raise_for_status()
+        return UnderstandResult.model_validate(r.json())
+
+
+async def resolve(landmark_text: str) -> list[LandmarkMatch]:
+    async with _core(settings.core_api_timeout_s) as c:
+        r = await c.post("/geo/resolve", json={"landmark_text": landmark_text})
+        r.raise_for_status()
+        return GeoResolveResult.model_validate(r.json()).matches
+
+
+def idempotency_key(session: str) -> str:
+    # Stable per call: a retry after a timeout never files a second complaint.
+    return f"{session}-submit"
+
+
+async def create_complaint(body: CreateComplaint) -> ComplaintCreated:
+    last: Exception | None = None
+    for _ in range(2):  # one retry: the idempotency key makes it safe
+        try:
+            async with _core(settings.core_api_timeout_s) as c:
+                r = await c.post(
+                    "/complaints",
+                    headers={"Idempotency-Key": idempotency_key(body.session_id)},
+                    json=body.model_dump(mode="json"),
+                )
+                r.raise_for_status()
+                return ComplaintCreated.model_validate(r.json())
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code < 500:
+                raise  # 4xx: a retry won't help
+            last = exc
+        except httpx.HTTPError as exc:
+            last = exc
+    assert last is not None
+    raise last
+
+
+async def upload_recording(session: str, audio: bytes) -> None:
+    """The caller's side of the call, for officers to listen to (PUT /recordings)."""
+    async with _core(30.0) as c:
+        r = await c.put(
+            f"/recordings/{session}", content=to_wav(audio), headers={"Content-Type": "audio/wav"}
+        )
+        r.raise_for_status()

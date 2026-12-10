@@ -1,31 +1,39 @@
-"""Voice agent: telephony media adapter and deterministic complaint-intake flow.
+"""Voice agent: the telephony media stream, turn-taking, and the complaint conversation.
 
 Exotel (default) sends JSON messages: connected -> start (call details) -> many media
-(base64 audio) -> dtmf (keypad) -> stop. We reply with `media` messages carrying base64 audio.
+(base64 audio) -> dtmf (keypad) -> stop. We reply with `media` messages carrying base64 audio
+and `clear` to stop what we're saying.
 
 Vobiz (`?provider=vobiz`) sends start -> media -> dtmf with camelCase IDs (`streamId`,
-`callId`), has no stop event (the socket just closes), and expects `playAudio` replies.
+`callId`), has no stop event (the socket just closes), and expects `playAudio` / `clearAudio`.
 Both carry 8 kHz 16-bit mono PCM, so the same audio path serves either.
 
-Audio is segmented on silence and sent to the speech_ai service. After each recognised
-utterance the caller hears "press 1 to register, 2 to cancel"; a ticket is created only
-after that explicit DTMF confirmation (1), and 2 cancels the draft.
+Two tasks per call:
+- the receive loop: segments the caller's audio into utterances, notices interruptions
+  (the caller talks over a prompt -> clear it) and silence after a question;
+- the brain: one event at a time -> speech-to-text -> /understand + /geo/resolve ->
+  the dialogue machine (dialogue.py) -> Bulbul speech or a recorded clip -> play.
+Closing the socket ends the call (Vobiz: nothing follows <Stream>; Exotel: the flow moves on).
 """
 
+import asyncio
 import base64
-import io
 import json
 import logging
-import struct
-import wave
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
-from awaaz_contracts.models import CallMode, CreateComplaint, TelephonyProvider
-from voice_agent.intake import Intake, IntakeState
+from awaaz_contracts.models import CallMode, LandmarkMatch, TelephonyProvider, UnderstandResult
+from voice_agent import services
+from voice_agent.audio import BYTES_PER_MS, Segmenter, duration_ms
+from voice_agent.dialogue import Action, Dialogue, Hangup, P, Say, Submit
 from voice_agent.settings import settings
 
 logging.basicConfig(
@@ -33,24 +41,64 @@ logging.basicConfig(
 )
 log = logging.getLogger("voice_agent")
 
-app = FastAPI(title="Awaaz Setu voice agent")
-
 ASSETS = Path(__file__).parent / "assets"
-# Spoken prompts: 8 kHz 16-bit mono PCM (scripts/make_prompts.ps1 re-records them).
+# Recorded clips (8 kHz 16-bit mono PCM; scripts/make_prompts.ps1). Used when Bulbul is down.
 WELCOME = (ASSETS / "welcome.raw").read_bytes()
 TONE = (ASSETS / "greeting.raw").read_bytes()  # "after the tone, tell us your complaint"
 GREETING = WELCOME + TONE
-CONFIRM_PROMPT = (ASSETS / "confirm.raw").read_bytes()
+CONFIRM_PROMPT = (ASSETS / "confirm.raw").read_bytes()  # "press 1 to register, 2 to cancel"
 FILED_PROMPT = (ASSETS / "filed.raw").read_bytes()
 CANCELLED_PROMPT = (ASSETS / "cancelled.raw").read_bytes()
+# Prompt key -> recorded clip. A question without a clip is skipped when Bulbul is down: the
+# silence rules then ask again, and the fallback offer ("press 1") has a clip.
+FALLBACK_CLIPS = {
+    "greeting": GREETING,
+    "confirm": CONFIRM_PROMPT,
+    "confirm_again": CONFIRM_PROMPT,
+    "fallback_offer": CONFIRM_PROMPT,
+    "filed": FILED_PROMPT,
+    "cancelled": CANCELLED_PROMPT,
+}
+# Prompts that never change: synthesised once at startup, so the first caller doesn't wait.
+STATIC_PROMPTS = [
+    P.GREETING,
+    P.ASK_ISSUE,
+    P.ASK_LOCATION,
+    P.ASK_INJURY,
+    P.NOT_HEARD + P.ASK_ISSUE,
+    P.NOT_HEARD + P.ASK_LOCATION,
+    P.NOT_UNDERSTOOD + P.ASK_ISSUE,
+    P.NOT_UNDERSTOOD + P.ASK_LOCATION,
+    P.EMERGENCY,
+    P.CORRECTION,
+    P.FALLBACK_OFFER,
+    P.CANCELLED,
+]
 # 8 kHz x 16-bit mono = 16 000 bytes/s. 3200 bytes = 200 ms. Exotel requires every chunk
 # we send to be a multiple of 320 bytes and at least 3.2 KB, otherwise audio can gap.
 CHUNK = 3200
 # Vobiz asks for 20-60 ms frames: 960 bytes = 60 ms at 8 kHz 16-bit (a multiple of 320).
 VOBIZ_CHUNK = 960
 
-# Tests swap this for an httpx.MockTransport.
-core_api_transport: httpx.AsyncBaseTransport | None = None
+
+async def _warm_prompts() -> None:
+    for text in STATIC_PROMPTS:
+        try:
+            await services.speak(text)
+        except Exception as exc:
+            log.warning("prompt warm-up stopped (speech_ai not ready?): %s", exc)
+            return
+    log.info("prompts ready: %d synthesised", len(STATIC_PROMPTS))
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    warm = asyncio.create_task(_warm_prompts())
+    yield
+    warm.cancel()
+
+
+app = FastAPI(title="Awaaz Setu voice agent", lifespan=lifespan)
 
 
 def chunk_size(provider: TelephonyProvider = TelephonyProvider.EXOTEL) -> int:
@@ -72,27 +120,22 @@ def media_message(
     return json.dumps({"event": "media", "stream_sid": stream_sid, "media": {"payload": payload}})
 
 
+def clear_message(stream_sid: str | None, provider: TelephonyProvider) -> str:
+    """Drops whatever audio the provider still has queued: the caller interrupted us."""
+    if provider is TelephonyProvider.VOBIZ:
+        return json.dumps({"event": "clearAudio", "streamId": stream_sid})
+    return json.dumps({"event": "clear", "stream_sid": stream_sid})
+
+
 def pad_to_chunk(audio: bytes, chunk: int = CHUNK) -> bytes:
     """Pads with silence so the last chunk is a full chunk too (any recording length works)."""
     return audio + b"\x00" * (-len(audio) % chunk)
 
 
-async def play(
-    ws: WebSocket,
-    stream_sid: str | None,
-    audio: bytes,
-    provider: TelephonyProvider = TelephonyProvider.EXOTEL,
-) -> None:
-    chunk = chunk_size(provider)
-    audio = pad_to_chunk(audio, chunk)
-    for i in range(0, len(audio), chunk):
-        await ws.send_text(media_message(stream_sid, audio[i : i + chunk], provider))
-
-
 def parse_start(
     msg: dict[str, Any], provider: TelephonyProvider
 ) -> tuple[str | None, str | None, str | None]:
-    """(stream id, call id, caller) from a `start` message. Verify on the first real call."""
+    """(stream id, call id, caller) from a `start` message."""
     start = msg.get("start") or {}
     if provider is TelephonyProvider.VOBIZ:
         # Vobiz's start has no caller number; the Core API stored it from the answer URL.
@@ -104,64 +147,232 @@ def parse_start(
     )
 
 
-def idempotency_key(session: str) -> str:
-    # Stable per session: a retried request after a timeout never creates a second complaint.
-    return f"{session}-final"
+# ---------------------------------------------------------------- one call
+@dataclass(frozen=True)
+class Utterance:
+    audio: bytes
+    ended_at: float  # perf_counter when the caller stopped talking: for the latency log
 
 
-async def create_complaint(session: str, caller: str | None, intake: Intake) -> None:
-    body = CreateComplaint(
-        session_id=session,
-        caller_phone=caller or "unknown",
-        category=intake.category,
-        transcript=intake.transcript,
+@dataclass(frozen=True)
+class Digit:
+    digit: str
+
+
+class Silence:
+    pass
+
+
+class Timeout:
+    pass
+
+
+Event = Utterance | Digit | Silence | Timeout
+
+
+def _segmenter() -> Segmenter:
+    return Segmenter(
+        start_ms=settings.speech_start_ms,
+        end_ms=settings.utterance_silence_ms,
+        max_ms=settings.max_utterance_ms,
     )
-    async with httpx.AsyncClient(
-        base_url=settings.core_api_url,
-        timeout=settings.core_api_timeout_s,
-        transport=core_api_transport,
-    ) as c:
-        headers = {"Idempotency-Key": idempotency_key(session)}
-        if settings.core_api_service_token:
-            headers["Authorization"] = f"Bearer {settings.core_api_service_token}"
-        r = await c.post(
-            "/complaints",
-            headers=headers,
-            json=body.model_dump(mode="json"),
+
+
+@dataclass
+class Call:
+    ws: WebSocket
+    session: str
+    provider: TelephonyProvider
+    stream_sid: str | None = None
+    caller: str | None = None
+    dialogue: Dialogue = field(default_factory=Dialogue)
+    seg: Segmenter = field(default_factory=_segmenter)
+    events: asyncio.Queue[Event] = field(default_factory=asyncio.Queue)
+    send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    play_end_ms: float = 0.0  # stream time when the audio we sent finishes playing
+    listen_from_ms: float | None = None  # waiting for the caller since; None = busy
+    recording: bytearray = field(default_factory=bytearray)
+    heard_speech: bool = False
+    timed_out: bool = False
+
+    @property
+    def playing(self) -> bool:
+        return self.seg.clock_ms < self.play_end_ms
+
+    async def send(self, text: str) -> None:
+        async with self.send_lock:
+            await self.ws.send_text(text)
+
+    async def play(self, audio: bytes) -> None:
+        chunk = chunk_size(self.provider)
+        audio = pad_to_chunk(audio, chunk)
+        self.play_end_ms = max(self.seg.clock_ms, self.play_end_ms) + duration_ms(audio)
+        for i in range(0, len(audio), chunk):
+            await self.send(media_message(self.stream_sid, audio[i : i + chunk], self.provider))
+
+    async def interrupt(self, why: str) -> None:
+        if self.playing:
+            self.play_end_ms = self.seg.clock_ms
+            await self.send(clear_message(self.stream_sid, self.provider))
+            log.info("barge-in: session=%s by=%s stage=%s", self.session, why, self.dialogue.stage)
+
+
+async def say(call: Call, action: Say) -> float:
+    """Plays a prompt (Bulbul, else the recorded clip). Returns the synthesis time in ms."""
+    t0 = time.perf_counter()
+    try:
+        audio = await services.speak(action.text)
+    except Exception as exc:
+        audio = FALLBACK_CLIPS.get(action.key, b"")
+        log.warning(
+            "speech synthesis failed: session=%s prompt=%s fallback=%s error=%s",
+            call.session,
+            action.key,
+            "clip" if audio else "none",
+            exc,
         )
-        r.raise_for_status()
-        log.info("complaint created: session=%s ticket=%s", session, r.json()["ticket_number"])
+    tts_ms = (time.perf_counter() - t0) * 1000
+    if audio:
+        await call.play(audio)
+    log.info("say: session=%s prompt=%s text=%r", call.session, action.key, action.text[:200])
+    return tts_ms
 
 
-def _pcm_rms(audio: bytes) -> float:
-    usable = len(audio) - len(audio) % 2
-    if usable == 0:
-        return 0.0
-    samples = struct.unpack(f"<{usable // 2}h", audio[:usable])
-    return float((sum(sample * sample for sample in samples) / len(samples)) ** 0.5)
+async def perform(call: Call, actions: list[Action], timing: dict[str, float]) -> bool:
+    """Carries out the machine's actions. True when the call should end."""
+    for action in actions:
+        if isinstance(action, Say):
+            timing["tts_ms"] = timing.get("tts_ms", 0.0) + await say(call, action)
+            if "first_audio_ms" not in timing and "ended_at" in timing:
+                timing["first_audio_ms"] = (time.perf_counter() - timing["ended_at"]) * 1000
+        elif isinstance(action, Submit):
+            body = call.dialogue.complaint(
+                call.session, call.caller or "unknown", action.needs_review
+            )
+            try:
+                created = await services.create_complaint(body)
+                log.info(
+                    "complaint filed: session=%s ticket=%s duplicate=%s reporters=%d "
+                    "priority=%s department=%s review=%s",
+                    call.session,
+                    created.ticket_number,
+                    created.is_duplicate,
+                    created.reporter_count,
+                    created.priority,
+                    created.department,
+                    action.needs_review,
+                )
+                more = call.dialogue.on_submitted(
+                    created.ticket_number, created.is_duplicate, created.reporter_count
+                )
+            except Exception:
+                log.exception("complaint filing failed: session=%s", call.session)
+                more = call.dialogue.on_submit_failed()
+            if await perform(call, more, timing):
+                return True
+        elif isinstance(action, Hangup):
+            log.info("call outcome: session=%s outcome=%s", call.session, action.outcome)
+            # Let the goodbye finish playing (stream time runs at call speed), then hang up.
+            remaining_s = max(0.0, call.play_end_ms - call.seg.clock_ms) / 1000
+            await asyncio.sleep(min(remaining_s + 0.5, 30.0))
+            return True
+    return False
 
 
-def _wav(audio: bytes) -> bytes:
-    result = io.BytesIO()
-    with wave.open(result, "wb") as output:
-        output.setnchannels(1)
-        output.setsampwidth(2)
-        output.setframerate(8000)
-        output.writeframes(audio[: len(audio) - len(audio) % 2])
-    return result.getvalue()
+async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -> list[Action]:
+    d = call.dialogue
+    t = time.perf_counter()
+    try:
+        text = await services.transcribe(audio)
+    except Exception as exc:
+        log.warning("speech-to-text failed: session=%s error=%s", call.session, exc)
+        text = ""
+    timing["stt_ms"] = (time.perf_counter() - t) * 1000
+    if not text:
+        log.info("nothing recognised: session=%s audio_ms=%.0f", call.session, duration_ms(audio))
+        return []
+    understood: UnderstandResult | None = None
+    if d.needs_understanding():
+        t = time.perf_counter()
+        try:
+            understood = await services.understand(text, d.collected())
+        except Exception as exc:
+            log.warning("/understand failed: session=%s error=%s", call.session, exc)
+        timing["understand_ms"] = (time.perf_counter() - t) * 1000
+    matches: list[LandmarkMatch] = []
+    if query := d.place_query(text, understood):
+        t = time.perf_counter()
+        try:
+            matches = await services.resolve(query)
+        except Exception as exc:
+            log.warning("/geo/resolve failed: session=%s error=%s", call.session, exc)
+        timing["geo_ms"] = (time.perf_counter() - t) * 1000
+    log.info(
+        "heard: session=%s stage=%s text=%r understood=%s places=%s",
+        call.session,
+        d.stage,
+        text[:300],
+        understood.model_dump_json() if understood else None,
+        [m.name for m in matches],
+    )
+    return d.on_utterance(text, understood, matches)
 
 
-async def transcribe(audio: bytes) -> str:
-    headers = {"Authorization": f"Bearer {token}"} if (token := settings.speech_team_token) else {}
-    async with httpx.AsyncClient(timeout=60) as client:
-        response = await client.post(
-            f"{settings.speech_ai_url}/transcribe",
-            headers=headers,
-            files={"audio": ("utterance.wav", _wav(audio), "audio/wav")},
-            data={"language": settings.speech_language},
-        )
-        response.raise_for_status()
-        return str(response.json().get("text", "")).strip()
+async def brain(call: Call) -> None:
+    """Handles one event at a time, so the dialogue never sees two turns at once."""
+    if await perform(call, call.dialogue.start(), {}):
+        return
+    call.listen_from_ms = call.play_end_ms
+    while True:
+        event = await call.events.get()
+        call.listen_from_ms = None
+        stage = call.dialogue.stage
+        timing: dict[str, float] = {}
+        if isinstance(event, Utterance):
+            timing["ended_at"] = event.ended_at
+            actions = await handle_utterance(call, event.audio, timing)
+        elif isinstance(event, Digit):
+            actions = call.dialogue.on_digit(event.digit)
+        elif isinstance(event, Silence):
+            actions = call.dialogue.on_silence()
+        else:
+            actions = call.dialogue.on_timeout()
+        if await perform(call, actions, timing):
+            return
+        if isinstance(event, Utterance):
+            timing.pop("ended_at", None)
+            log.info(
+                "turn: session=%s stage=%s->%s %s",
+                call.session,
+                stage,
+                call.dialogue.stage,
+                " ".join(f"{k}={v:.0f}" for k, v in timing.items()),
+            )
+        call.listen_from_ms = call.play_end_ms  # the silence clock starts when we stop talking
+
+
+def on_media(call: Call, chunk: bytes) -> None:
+    """Receive-loop side: recording, segmentation, interruptions and the silence timer."""
+    if len(call.recording) + len(chunk) <= settings.recording_max_bytes:
+        call.recording.extend(chunk)
+    started, utterance = call.seg.feed(chunk)
+    if started:
+        call.heard_speech = True
+        call.listen_from_ms = None
+        if call.playing:
+            asyncio.get_running_loop().create_task(call.interrupt("speech"))
+    if utterance is not None:
+        call.events.put_nowait(Utterance(utterance, time.perf_counter()))
+    if (
+        call.listen_from_ms is not None
+        and not call.seg.in_speech
+        and call.seg.clock_ms - call.listen_from_ms >= settings.no_input_ms
+    ):
+        call.listen_from_ms = None
+        call.events.put_nowait(Silence())
+    if call.seg.clock_ms >= settings.max_call_ms and not call.timed_out:
+        call.timed_out = True
+        call.events.put_nowait(Timeout())
 
 
 @app.get("/healthz")
@@ -170,7 +381,7 @@ async def healthz() -> dict[str, bool]:
 
 
 @app.websocket("/ws")
-async def exotel_stream(
+async def media_stream(
     ws: WebSocket,
     session: str,
     mode: str = CallMode.INTAKE.value,
@@ -182,30 +393,31 @@ async def exotel_stream(
     except ValueError:
         log.warning("unknown provider %r, using exotel", provider)
         prov = TelephonyProvider.EXOTEL
-    stream_sid: str | None = None
+    call = Call(ws=ws, session=session, provider=prov)
+    thinker: asyncio.Task[None] | None = None
     call_sid: str | None = None
-    caller: str | None = None
-    started = False
-    intake = Intake()
-    utterance = bytearray()
-    quiet_ms = 0
-    submitted = False
     try:
         while True:
-            msg: dict[str, Any] = json.loads(await ws.receive_text())
+            receive = asyncio.ensure_future(ws.receive_text())
+            waiting: set[asyncio.Future[Any]] = {receive}
+            if thinker is not None:
+                waiting.add(thinker)
+            done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+            if receive not in done:  # the conversation is over: closing the socket hangs up
+                receive.cancel()
+                break
+            msg: dict[str, Any] = json.loads(receive.result())
             event = msg.get("event")
-            if event == "start":
-                started = True
-                stream_sid, call_sid, caller = parse_start(msg, prov)
+            if event == "start" and thinker is None:
+                call.stream_sid, call_sid, call.caller = parse_start(msg, prov)
                 log.info(
-                    "call started: session=%s provider=%s mode=%s call_sid=%s start_keys=%s",
+                    "call started: session=%s provider=%s mode=%s call_sid=%s",
                     session,
                     prov.value,
                     mode,
                     call_sid,
-                    sorted(msg.get("start") or {}),
                 )
-                await play(ws, stream_sid, GREETING, prov)
+                thinker = asyncio.create_task(brain(call))
             elif event == "media":
                 payload = (msg.get("media") or {}).get("payload")
                 if not payload:
@@ -215,54 +427,40 @@ async def exotel_stream(
                 except ValueError:
                     log.warning("invalid media payload: session=%s", session)
                     continue
-                utterance.extend(chunk)
-                quiet_ms = quiet_ms + max(1, len(chunk) // 16) if _pcm_rms(chunk) < 450 else 0
-                if quiet_ms >= settings.utterance_silence_ms and len(utterance) >= 4000:
-                    try:
-                        text = await transcribe(bytes(utterance))
-                        if text:
-                            intake.add_transcript(text)
-                            log.info(
-                                "utterance transcribed: session=%s state=%s category=%s chars=%d",
-                                session,
-                                intake.state,
-                                intake.category.value,
-                                len(text),
-                            )
-                            await play(ws, stream_sid, CONFIRM_PROMPT, prov)
-                        else:
-                            log.info("no speech recognized: session=%s", session)
-                    except httpx.HTTPError:
-                        log.exception("speech service request failed: session=%s", session)
-                    utterance.clear()
-                    quiet_ms = 0
+                on_media(call, chunk)
             elif event == "dtmf":
                 digit = str((msg.get("dtmf") or {}).get("digit", ""))
-                if digit == "1" and intake.confirm(True):
-                    try:
-                        await create_complaint(session, caller, intake)
-                        submitted = True
-                        await play(ws, stream_sid, FILED_PROMPT, prov)
-                    except Exception:
-                        log.exception("confirmed complaint submission failed: session=%s", session)
-                elif digit == "2" and intake.state == IntakeState.AWAITING_CONFIRMATION:
-                    intake.confirm(False)
-                    await play(ws, stream_sid, CANCELLED_PROMPT, prov)
-                log.info("dtmf handled: session=%s digit=%s state=%s", session, digit, intake.state)
+                log.info(
+                    "keypad: session=%s digit=%s stage=%s", session, digit, call.dialogue.stage
+                )
+                await call.interrupt("keypad")
+                call.events.put_nowait(Digit(digit))
             elif event == "stop":
                 log.info("call stopped: session=%s call_sid=%s", session, call_sid)
-                if utterance and any(utterance):
-                    try:
-                        text = await transcribe(bytes(utterance))
-                        if text:
-                            intake.add_transcript(text)
-                    except httpx.HTTPError:
-                        log.exception("final speech transcription failed: session=%s", session)
                 break
     except WebSocketDisconnect:
         log.info("socket closed: session=%s", session)
     finally:
-        if started and mode == CallMode.INTAKE.value and not submitted:
-            log.info(
-                "call ended without a confirmed ticket: session=%s state=%s", session, intake.state
-            )
+        if thinker is not None:
+            if not thinker.done():
+                thinker.cancel()
+            await asyncio.wait({thinker})  # never raises: the outcome is read below
+            if not thinker.cancelled() and thinker.exception() is not None:
+                log.error("dialogue crashed: session=%s", session, exc_info=thinker.exception())
+        with suppress(Exception):
+            await ws.close()
+        d = call.dialogue
+        log.info(
+            "call ended: session=%s outcome=%s stage=%s turns=%d audio_s=%.0f",
+            session,
+            d.outcome,
+            d.stage,
+            d.turns,
+            len(call.recording) / BYTES_PER_MS / 1000,
+        )
+        if call.heard_speech and d.draft.transcripts:
+            try:
+                await services.upload_recording(session, bytes(call.recording))
+                log.info("recording uploaded: session=%s", session)
+            except (httpx.HTTPError, OSError) as exc:
+                log.warning("recording upload failed: session=%s error=%s", session, exc)
