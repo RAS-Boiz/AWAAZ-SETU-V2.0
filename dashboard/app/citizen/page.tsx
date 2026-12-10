@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import ComplaintLocation from "./complaint-location";
+import { categoryColors, categoryLabels } from "../categories";
 import { useCallback, useRef, useState } from "react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -320,90 +320,222 @@ export default function CitizenCall() {
     listen(step === "issue" ? languageRef.current.hello : step === "place" ? languageRef.current.place : step === "injury" ? languageRef.current.injury : languageRef.current.confirm);
   };
 
+  const steps: { id: Step; label: string }[] = [
+    { id: "issue", label: "Describe the problem" },
+    { id: "place", label: "Location" },
+    { id: "injury", label: "Safety check" },
+    { id: "confirm", label: "Confirm and file" },
+  ];
+  const currentStepIndex = phase === "idle" ? -1 : phase === "done" ? steps.length : steps.findIndex((item) => item.id === step);
+  const injuryLabel = injury === "yes" ? "Yes" : injury === "no" ? "No" : injury;
+  const primaryButton = "inline-flex items-center justify-center gap-2 rounded-md bg-navy-800 px-5 py-3 font-semibold text-white shadow-sm hover:bg-navy-900 disabled:cursor-not-allowed disabled:bg-slate-400";
+  const secondaryButton = "inline-flex items-center justify-center gap-2 rounded-md border-2 border-navy-800 bg-white px-5 py-2.5 font-semibold text-navy-900 hover:bg-navy-50";
+
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col px-5 py-8 sm:px-8">
-      <Link href="/" className="mb-8 text-sm text-teal-800 hover:underline">← Officer dashboard</Link>
-      <header className="mb-8">
-        <p className="mb-2 text-sm font-semibold uppercase tracking-[0.2em] text-teal-700">Awaaz Setu · Citizen voice agent</p>
-        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Let’s report this together.</h1>
-        <p className="mt-3 max-w-xl text-slate-600">The agent will ask what happened, where it happened, whether anyone was hurt, then read the complaint back before filing.</p>
-      </header>
+    <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+      <div className="mb-6 border-b border-slate-300 pb-6">
+        <p className="text-sm font-semibold uppercase tracking-wider text-navy-700">Citizen services</p>
+        <h1 className="mt-1 text-3xl font-bold tracking-tight text-navy-950 sm:text-4xl">Report a civic problem</h1>
+        <p className="mt-3 max-w-2xl text-lg text-slate-700">
+          Speak in your own language. Awaaz Setu will ask what happened, where it is and whether anyone was hurt,
+          read your complaint back to you, and give you a ticket number.
+        </p>
+      </div>
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
-      <label htmlFor="language" className="mb-2 block text-sm font-medium">Conversation language</label>
-        <select id="language" value={autoDetectLanguage ? "auto" : language.code} disabled={phase === "listening" || phase === "transcribing" || phase === "submitting"}
-          onChange={(event) => {
-            if (event.target.value === "auto") { autoDetectRef.current = true; setAutoDetectLanguage(true); return; }
-            const selected = languages.find((item) => item.code === event.target.value) ?? languages[0];
-            languageRef.current = selected; setLanguage(selected); autoDetectRef.current = false; setAutoDetectLanguage(false);
-          }}
-          className="mb-6 w-full rounded-xl border border-slate-300 bg-white px-4 py-3">
-          <option value="auto">Detect automatically from your first response</option>
-          {languages.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
-        </select>
+      <div role="note" className="mb-6 border-l-4 border-saffron-700 bg-amber-50 px-4 py-3 text-amber-950">
+        <strong>Emergency?</strong> If someone is badly hurt or in danger, call <strong>112</strong> now.
+        Use this service for civic problems such as roads, water supply, garbage, streetlights and drains.
+      </div>
 
-        <div className="mb-5 max-h-[360px] min-h-40 space-y-3 overflow-y-auto rounded-2xl bg-slate-50 p-4" aria-live="polite">
-          {lines.length === 0 && <p className="pt-10 text-center text-sm text-slate-500">Your conversation will appear here.</p>}
-          {lines.map((line, index) => <div key={`${index}-${line.role}`} className={`flex ${line.role === "citizen" ? "justify-end" : "justify-start"}`}>
-            <div className={`max-w-[88%] rounded-2xl px-4 py-3 ${line.role === "citizen" ? "bg-teal-800 text-white" : "bg-white text-slate-900 shadow-sm"}`}>
-              <p className="mb-1 text-[10px] font-bold uppercase tracking-wide opacity-70">{line.role === "citizen" ? "You" : "Awaaz Setu"}</p>
-              <p>{line.text}</p>
-            </div>
-          </div>)}
-        </div>
-
-        {phase === "listening" && <div className="mb-4 flex items-center gap-3 rounded-xl bg-amber-50 p-3 text-amber-950"><span className="h-3 w-3 animate-pulse rounded-full bg-amber-500" />Listening… pause when you finish speaking.</div>}
-        {phase === "transcribing" && <div className="mb-4 flex items-center gap-3 rounded-xl bg-sky-50 p-3 text-sky-950"><span className="h-3 w-3 animate-pulse rounded-full bg-sky-500" />Transcribing your answer…</div>}
-        {phase === "idle" && <button onClick={begin} className="rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white hover:bg-teal-900">Start conversation</button>}
-        {phase === "error" && <div className="flex flex-wrap gap-3"><p className="basis-full text-sm text-rose-700">{message}</p><button onClick={continueAfterError} className="rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white">Continue conversation</button></div>}
-        {step === "confirm" && phase === "listening" && <button onClick={() => void submitComplaint()} className="ml-3 rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white">Confirm and register</button>}
-        {phase === "submitting" && <button disabled className="rounded-xl bg-slate-300 px-5 py-3 font-semibold">Registering complaint…</button>}
-        {phase === "done" && <div className="flex flex-wrap items-center gap-3"><p className="rounded-xl bg-emerald-50 p-4 font-semibold text-emerald-900">Ticket {ticketNumber} registered.</p><button onClick={() => speak(languageRef.current.readback(issueRef.current, placeRef.current, injuryRef.current, ticketNumber))} className="rounded-xl border border-teal-800 px-5 py-3 font-semibold text-teal-900">Repeat complaint aloud</button><button onClick={reset} className="rounded-xl border border-slate-300 px-5 py-3 font-semibold">Start another report</button></div>}
-        {phase === "listening" && <button onClick={() => stopRecording.current?.()} className="ml-3 rounded-xl border border-slate-300 px-5 py-3 font-semibold">Stop listening</button>}
-        {phase === "done" && ticketId && (
-          <ComplaintLocation key={ticketId} apiUrl={API_URL} ticketId={ticketId} />
-        )}
-
-        {phase !== "idle" && <div className="mt-6 border-t border-slate-200 pt-4 text-sm text-slate-600">
-          <p className="font-semibold text-slate-800">Complaint details captured</p>
-          <p className="mt-1">Issue: {issue || "waiting for your answer"} · Location: {place || "not asked yet"} · Injury: {injury || "not asked yet"}</p>
-          <p className="mt-2">Conversation step: {step}</p>
-        </div>}
-        {phase !== "idle" && phase !== "submitting" && phase !== "done" && (
-          <div className="mt-4 border-t border-slate-200 pt-4 text-sm">
-            {(step === "injury" || step === "confirm") && (
-              <label className="mb-4 block">
-                <span className="font-medium text-slate-800">Check or correct the reported place</span>
-                <input
-                  value={place}
-                  maxLength={2000}
-                  onChange={(event) => {
-                    placeRef.current = event.target.value;
-                    setPlace(event.target.value);
-                  }}
-                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"
-                />
-              </label>
-            )}
-            <p className="mb-2 text-slate-600">If you’re at the issue, you can attach your device location.</p>
-            {locationStatus === "attached" || locationStatus === "loading" ? (
-              <button type="button" onClick={clearLocation} className="font-medium text-teal-800 underline">
-                {locationStatus === "attached" ? "Remove attached location" : "Cancel location lookup"}
-              </button>
-            ) : (
-              <button type="button" onClick={attachLocation} className="font-medium text-teal-800 underline">
-                Use my current location
-              </button>
-            )}
-            <p role="status" className="mt-2 text-slate-600">
-              {locationStatus === "attached" && "Device location attached."}
-              {locationStatus === "loading" && "Finding your location. You can submit without it."}
-              {locationStatus === "unavailable" && "Location unavailable. You can still file with the spoken place."}
-            </p>
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <section className="rounded-md border border-slate-200 bg-white shadow-sm" aria-labelledby="complaint-heading">
+          <div className="border-b border-slate-200 bg-navy-50 px-5 py-4 sm:px-6">
+            <h2 id="complaint-heading" className="text-xl font-semibold text-navy-950">Voice complaint</h2>
+            <ol className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Complaint steps">
+              {steps.map((item, index) => {
+                const complete = index < currentStepIndex;
+                const current = index === currentStepIndex;
+                return (
+                  <li key={item.id} aria-current={current ? "step" : undefined}
+                    className={`flex items-center gap-2 rounded border-b-4 bg-white px-2.5 py-2 text-sm ${complete ? "border-tricolour-green text-slate-800" : current ? "border-saffron font-semibold text-navy-950" : "border-slate-200 text-slate-500"}`}>
+                    <span aria-hidden className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${complete ? "bg-tricolour-green text-white" : current ? "bg-navy-800 text-white" : "bg-slate-200 text-slate-600"}`}>
+                      {complete ? "✓" : index + 1}
+                    </span>
+                    <span>{item.label}<span className="sr-only">{complete ? " (done)" : current ? " (current step)" : ""}</span></span>
+                  </li>
+                );
+              })}
+            </ol>
           </div>
-        )}
-      </section>
-      <p className="mt-5 text-xs leading-relaxed text-slate-500">Speech is recorded in short turns and transcribed by Saaras when configured, with local faster-whisper as the no-key fallback. Browser speech is used only as a fallback for agent playback. The ticket is created only after confirmation.</p>
+
+          <div className="p-5 sm:p-6">
+            <label htmlFor="language" className="mb-1 block font-semibold text-slate-900">Language</label>
+            <p id="language-hint" className="mb-2 text-sm text-slate-600">Choose a language, or let the service detect it from your first answer.</p>
+            <select id="language" aria-describedby="language-hint" value={autoDetectLanguage ? "auto" : language.code} disabled={phase === "listening" || phase === "transcribing" || phase === "submitting"}
+              onChange={(event) => {
+                if (event.target.value === "auto") { autoDetectRef.current = true; setAutoDetectLanguage(true); return; }
+                const selected = languages.find((item) => item.code === event.target.value) ?? languages[0];
+                languageRef.current = selected; setLanguage(selected); autoDetectRef.current = false; setAutoDetectLanguage(false);
+              }}
+              className="mb-6 w-full rounded-md border-2 border-slate-400 bg-white px-3 py-2.5 disabled:bg-slate-100 disabled:text-slate-500 sm:max-w-md">
+              <option value="auto">Detect automatically from your first answer</option>
+              {languages.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
+            </select>
+
+            <h3 className="mb-2 font-semibold text-slate-900">Conversation</h3>
+            <div className="mb-5 max-h-[380px] min-h-44 space-y-3 overflow-y-auto rounded-md border border-slate-200 bg-slate-50 p-4" aria-live="polite">
+              {lines.length === 0 && (
+                <div className="flex flex-col items-center gap-3 py-6 text-center text-slate-600">
+                  <span aria-hidden className="flex h-14 w-14 items-center justify-center rounded-full bg-navy-100 text-navy-800"><MicIcon className="h-7 w-7" /></span>
+                  <p className="max-w-sm">Press <strong>Start speaking</strong> and describe the problem. Your conversation will appear here.</p>
+                </div>
+              )}
+              {lines.map((line, index) => <div key={`${index}-${line.role}`} className={`flex ${line.role === "citizen" ? "justify-end" : "justify-start"}`}>
+                <div className={`max-w-[88%] rounded-lg px-4 py-3 ${line.role === "citizen" ? "bg-navy-800 text-white" : "border border-slate-200 border-l-4 border-l-saffron bg-white text-slate-900"}`}>
+                  <p className="mb-1 text-[11px] font-bold uppercase tracking-wide opacity-75">{line.role === "citizen" ? "You" : "Awaaz Setu"}</p>
+                  <p>{line.text}</p>
+                </div>
+              </div>)}
+            </div>
+
+            {phase === "listening" && <div className="mb-4 flex items-center gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-950"><span aria-hidden className="relative flex h-3 w-3"><span className="absolute h-full w-full animate-ping rounded-full bg-amber-500 opacity-75" /><span className="relative h-3 w-3 rounded-full bg-amber-600" /></span>Listening… pause when you finish speaking.</div>}
+            {phase === "transcribing" && <div className="mb-4 flex items-center gap-3 rounded-md border border-sky-300 bg-sky-50 p-3 text-sky-950"><span aria-hidden className="h-3 w-3 animate-pulse rounded-full bg-sky-600" />Transcribing your answer…</div>}
+            {phase === "error" && <div role="alert" className="mb-4 border-l-4 border-rose-700 bg-rose-50 px-4 py-3 text-rose-900">{message}</div>}
+
+            {phase === "done" && (
+              <div className="mb-5 rounded-md border-2 border-tricolour-green bg-emerald-50 p-5 text-center">
+                <p className="text-xl font-bold text-emerald-950">Complaint registered</p>
+                <p className="mt-2 text-slate-700">Your ticket number is</p>
+                <p className="mt-1 font-mono text-3xl font-bold tracking-wider text-navy-950">{ticketNumber}</p>
+                <p className="mt-2 text-sm text-slate-700">Please note this number. You will need it to follow up on your complaint.</p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              {phase === "idle" && <button onClick={begin} className={`${primaryButton} px-6 py-3.5 text-lg`}><MicIcon className="h-5 w-5" />Start speaking</button>}
+              {phase === "error" && <button onClick={continueAfterError} className={primaryButton}>Continue conversation</button>}
+              {step === "confirm" && phase === "listening" && <button onClick={() => void submitComplaint()} className={primaryButton}>Confirm and register</button>}
+              {phase === "submitting" && <button disabled className={primaryButton}>Registering complaint…</button>}
+              {phase === "listening" && <button onClick={() => stopRecording.current?.()} className={secondaryButton}>Stop listening</button>}
+              {phase === "done" && <>
+                <button onClick={() => speak(languageRef.current.readback(issueRef.current, placeRef.current, injuryRef.current, ticketNumber))} className={secondaryButton}>Repeat complaint aloud</button>
+                <button onClick={reset} className={secondaryButton}>Start another report</button>
+              </>}
+            </div>
+
+            {phase === "done" && ticketId && (
+              <ComplaintLocation key={ticketId} apiUrl={API_URL} ticketId={ticketId} />
+            )}
+
+            {phase !== "idle" && <div className="mt-6 border-t border-slate-200 pt-5">
+              <h3 className="mb-2 font-semibold text-slate-900">Your complaint so far</h3>
+              <dl className="divide-y divide-slate-200 rounded-md border border-slate-200 text-sm">
+                {[
+                  ["Problem", issue || "Waiting for your answer"],
+                  ["Type of problem", issue ? categoryLabels[detectCategory(issue)] : "Not known yet"],
+                  ["Location", place || "Not asked yet"],
+                  ["Anyone injured", injuryLabel || "Not asked yet"],
+                ].map(([term, value]) => (
+                  <div key={term} className="grid gap-1 px-4 py-2.5 sm:grid-cols-[10rem_1fr]">
+                    <dt className="font-semibold text-slate-700">{term}</dt>
+                    <dd className="text-slate-900">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>}
+
+            {phase !== "idle" && phase !== "submitting" && phase !== "done" && (
+              <div className="mt-6 border-t border-slate-200 pt-5 text-sm">
+                <h3 className="mb-3 text-base font-semibold text-slate-900">Location details</h3>
+                {(step === "injury" || step === "confirm") && (
+                  <label className="mb-4 block">
+                    <span className="font-semibold text-slate-800">Check or correct the reported place</span>
+                    <input
+                      value={place}
+                      maxLength={2000}
+                      onChange={(event) => {
+                        placeRef.current = event.target.value;
+                        setPlace(event.target.value);
+                      }}
+                      className="mt-1 block w-full rounded-md border-2 border-slate-400 px-3 py-2"
+                    />
+                  </label>
+                )}
+                <p className="mb-2 text-slate-700">If you are at the place of the problem, you can attach your device location.</p>
+                {locationStatus === "attached" || locationStatus === "loading" ? (
+                  <button type="button" onClick={clearLocation} className="font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
+                    {locationStatus === "attached" ? "Remove attached location" : "Cancel location lookup"}
+                  </button>
+                ) : (
+                  <button type="button" onClick={attachLocation} className="inline-flex items-center gap-1.5 font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
+                    <PinIcon /> Use my current location
+                  </button>
+                )}
+                <p role="status" className="mt-2 text-slate-700">
+                  {locationStatus === "attached" && "Device location attached."}
+                  {locationStatus === "loading" && "Finding your location. You can submit without it."}
+                  {locationStatus === "unavailable" && "Location unavailable. You can still file with the spoken place."}
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <aside className="space-y-5 text-sm">
+          <section className="rounded-md border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-3 text-base font-semibold text-navy-950">Problems you can report</h2>
+            <ul className="space-y-2">
+              {Object.entries(categoryLabels).map(([category, label]) => (
+                <li key={category} className="flex items-center gap-2.5 text-slate-800">
+                  <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: categoryColors[category] }} />
+                  {label}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section className="rounded-md border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-3 text-base font-semibold text-navy-950">How it works</h2>
+            <ol className="space-y-3">
+              {[
+                "Describe the problem in your own words.",
+                "Say where it is, with an area or a nearby landmark.",
+                "Tell us whether anyone has been hurt.",
+                "Hear your complaint read back, confirm it, and get a ticket number.",
+              ].map((text, index) => (
+                <li key={text} className="flex gap-3 text-slate-800">
+                  <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-navy-800 text-xs font-bold text-white">{index + 1}</span>
+                  <span>{text}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+          <section className="rounded-md border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-2 text-base font-semibold text-navy-950">Your privacy</h2>
+            <p className="leading-relaxed text-slate-700">
+              Your voice is recorded only while you answer each question, and is sent to the speech service to be
+              turned into text. Your complaint is filed only after you confirm it.
+            </p>
+          </section>
+        </aside>
+      </div>
     </main>
+  );
+}
+
+function MicIcon({ className = "h-5 w-5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7" />
+    </svg>
+  );
+}
+
+function PinIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
+      <circle cx="12" cy="9.5" r="2.5" />
+    </svg>
   );
 }
