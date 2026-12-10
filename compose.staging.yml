@@ -10,7 +10,8 @@ services:
     image: caddy:2
     ports: ["80:80", "443:443"]
     volumes:
-      - ./infra/staging/Caddyfile:/etc/caddy/Caddyfile:ro
+      # A folder mount, so the container sees the Caddyfile that git replaces on deploy.
+      - ./infra/staging:/etc/caddy:ro
       - caddy_data:/data
     restart: unless-stopped
 

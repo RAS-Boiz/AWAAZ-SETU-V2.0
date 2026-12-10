@@ -82,3 +82,5 @@ jobs:
             for i in 1 2 3; do docker compose -f compose.staging.yml pull && break; [ $i = 3 ] && exit 1; sleep 10; done
             docker compose -f compose.staging.yml run --rm migrate
             docker compose -f compose.staging.yml up -d --remove-orphans
+            # Apply Caddyfile changes without dropping connections.
+            docker compose -f compose.staging.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile
