@@ -5,7 +5,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import case, func, select, true
+from sqlalchemy import case, exists, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaaz_contracts.models import (
@@ -19,10 +19,12 @@ from awaaz_contracts.models import (
 )
 from core_api.db.models import Complaint, Landmark, Ticket
 from core_api.db.session import get_session
+from core_api.modules.auth.deps import current_citizen_phone, current_officer
 from core_api.modules.geo.service import add_alias, index
 from core_api.settings import settings
 
 router = APIRouter(tags=["tickets"])
+Officer = [Depends(current_officer)]
 
 _PRIORITY_RANK = case((Ticket.priority == "critical", 0), (Ticket.priority == "high", 1), else_=2)
 
@@ -95,7 +97,7 @@ def _summary(row: Any) -> dict[str, Any]:
     }
 
 
-@router.get("/tickets", response_model=list[TicketSummary])
+@router.get("/tickets", response_model=list[TicketSummary], dependencies=Officer)
 async def list_tickets(
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_session),
@@ -117,7 +119,7 @@ async def list_tickets(
     return [TicketSummary(**_summary(row)) for row in rows]
 
 
-@router.get("/tickets/{ticket_id}", response_model=TicketDetail)
+@router.get("/tickets/{ticket_id}", response_model=TicketDetail, dependencies=Officer)
 async def ticket_detail(ticket_id: UUID, db: AsyncSession = Depends(get_session)) -> TicketDetail:
     row = (await db.execute(_summary_query().where(Ticket.id == ticket_id))).first()
     if row is None:
@@ -146,7 +148,7 @@ async def ticket_detail(ticket_id: UUID, db: AsyncSession = Depends(get_session)
     return TicketDetail(**_summary(row), reporters=reporters)
 
 
-@router.patch("/tickets/{ticket_id}/location", response_model=TicketSummary)
+@router.patch("/tickets/{ticket_id}/location", response_model=TicketSummary, dependencies=Officer)
 async def set_location(
     ticket_id: UUID, body: TicketLocationUpdate, db: AsyncSession = Depends(get_session)
 ) -> TicketSummary:
@@ -178,4 +180,18 @@ async def set_location(
         ticket.location = func.ST_GeogFromText(f"SRID=4326;POINT({lng} {lat})")
         ticket.needs_review = False
     row = (await db.execute(_summary_query().where(Ticket.id == ticket_id))).one()
+    return TicketSummary(**_summary(row))
+
+
+@router.get("/citizen/tickets/{ticket_id}", response_model=TicketSummary)
+async def citizen_ticket(
+    ticket_id: UUID,
+    phone: str = Depends(current_citizen_phone),
+    db: AsyncSession = Depends(get_session),
+) -> TicketSummary:
+    """One ticket, for the verified citizen who reported it."""
+    reported = exists().where(Complaint.ticket_id == Ticket.id, Complaint.caller_phone == phone)
+    row = (await db.execute(_summary_query().where(Ticket.id == ticket_id, reported))).first()
+    if row is None:
+        raise HTTPException(404, detail="Ticket not found")
     return TicketSummary(**_summary(row))

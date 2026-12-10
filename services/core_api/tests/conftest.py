@@ -19,6 +19,9 @@ _dev_url = make_url(
 )
 TEST_DB = "awaaz_test"
 os.environ["DATABASE_URL"] = _dev_url.set(database=TEST_DB).render_as_string(hide_password=False)
+os.environ["CORE_API_SERVICE_TOKEN"] = "test-service-token"
+os.environ["MESSAGING_PROVIDER"] = "fake"
+os.environ["AUTH_OTP_ECHO"] = "true"  # tests read the code from the response
 
 import asyncpg  # noqa: E402
 import pytest  # noqa: E402
@@ -34,9 +37,11 @@ from sqlalchemy.ext.asyncio import (  # noqa: E402
 )
 from sqlalchemy.pool import NullPool  # noqa: E402
 
+from core_api.db.models import Officer  # noqa: E402
 from core_api.db.session import get_session  # noqa: E402
 from core_api.embeddings import embedder  # noqa: E402
 from core_api.main import app  # noqa: E402
+from core_api.modules.auth.security import hash_password  # noqa: E402
 from core_api.modules.geo.service import seed_landmarks  # noqa: E402
 from core_api.modules.routing.rules import seed_rules  # noqa: E402
 from core_api.settings import settings  # noqa: E402
@@ -88,7 +93,8 @@ async def sessionmaker() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
         await conn.execute(
             text(
                 "TRUNCATE ticket_reporters, complaints, tickets, outbox, idempotency_keys, "
-                "call_sessions RESTART IDENTITY CASCADE"
+                "call_sessions, auth_sessions, phone_verifications, officers "
+                "RESTART IDENTITY CASCADE"
             )
         )
     yield async_sessionmaker(engine, expire_on_commit=False)
@@ -125,3 +131,42 @@ def count(sessionmaker: async_sessionmaker[AsyncSession]):  # type: ignore[no-un
             )
 
     return _count
+
+
+OFFICER_EMAIL, OFFICER_PASSWORD = "officer@example.in", "correct horse battery"
+
+
+@pytest.fixture
+def create_officer(sessionmaker: async_sessionmaker[AsyncSession]):  # type: ignore[no-untyped-def]
+    async def _create(
+        email: str = OFFICER_EMAIL, password: str = OFFICER_PASSWORD, *, active: bool = True
+    ) -> None:
+        async with sessionmaker() as s, s.begin():
+            s.add(
+                Officer(
+                    email=email,
+                    name="Test Officer",
+                    password_hash=hash_password(password),
+                    is_active=active,
+                )
+            )
+
+    return _create
+
+
+@pytest.fixture
+async def officer(client: AsyncClient, create_officer) -> dict[str, str]:  # type: ignore[no-untyped-def]
+    """Signs `client` in as an officer (the session cookie stays on the client)."""
+    await create_officer()
+    r = await client.post(
+        "/auth/officer/login", json={"email": OFFICER_EMAIL, "password": OFFICER_PASSWORD}
+    )
+    assert r.status_code == 200, r.text
+    return dict(r.json())
+
+
+@pytest.fixture
+async def staff(client: AsyncClient, officer: dict[str, str]) -> AsyncClient:
+    """`client` signed in as an officer and carrying the voice agent's service token."""
+    client.headers["Authorization"] = "Bearer test-service-token"
+    return client

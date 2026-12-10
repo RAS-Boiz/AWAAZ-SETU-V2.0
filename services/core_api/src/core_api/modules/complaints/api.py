@@ -39,6 +39,7 @@ from core_api.db.models import (
 )
 from core_api.db.session import get_session
 from core_api.embeddings import embedder
+from core_api.modules.auth.deps import Reporter, current_reporter
 from core_api.modules.geo.service import CachedLandmark, index
 from core_api.modules.routing.rules import route_for
 from core_api.settings import settings
@@ -122,8 +123,16 @@ async def _find_group(
 async def create_complaint(
     body: CreateComplaint,
     idempotency_key: IdemKey,
+    reporter: Reporter = Depends(current_reporter),
     db: AsyncSession = Depends(get_session),
 ) -> ComplaintCreated:
+    caller_phone = body.caller_phone
+    if reporter.kind == "citizen" and reporter.phone:
+        # A web complaint is filed under the number the citizen verified, whatever the body
+        # says, and its retry key is scoped to that number.
+        caller_phone = reporter.phone
+        idempotency_key = f"citizen:{reporter.phone}:{idempotency_key}"
+
     if (cached := await _stored_response(db, idempotency_key)) is not None:
         return cached  # retry -> same answer
 
@@ -193,8 +202,7 @@ async def create_complaint(
                 is_duplicate = False
             await db.flush()  # assigns id and number (eager_defaults)
 
-            caller_phone = body.caller_phone
-            if caller_phone in ("", "unknown"):
+            if reporter.kind == "service" and caller_phone in ("", "unknown"):
                 # Vobiz's stream doesn't carry the caller; the answer URL stored it on the session.
                 call = await db.get(CallSession, body.session_id)
                 caller_phone = (call.caller_phone if call else None) or caller_phone

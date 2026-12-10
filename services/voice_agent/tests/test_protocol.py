@@ -125,8 +125,9 @@ async def test_fake_call_gets_greeting(running_voice_agent, mock_core_api, fake_
 
 
 async def test_confirmed_intake_files_one_complaint(
-    running_voice_agent, mock_core_api, fake_transcribe, played
+    running_voice_agent, mock_core_api, fake_transcribe, played, monkeypatch
 ):
+    monkeypatch.setattr(agent.settings, "core_api_service_token", "svc-token")
     fake_transcribe.append("There is a big pothole near the bus stop")
     url = f"ws://127.0.0.1:{running_voice_agent}/ws?session=s1&mode=intake"
     await _intake_call(url, digit="1")
@@ -135,6 +136,7 @@ async def test_confirmed_intake_files_one_complaint(
     req = mock_core_api[0]
     assert req.url.path == "/complaints"
     assert req.headers["Idempotency-Key"] == "s1-final"
+    assert req.headers["Authorization"] == "Bearer svc-token"
     body = json.loads(req.content)
     assert body["session_id"] == "s1" and body["category"] == "pothole"
     assert "pothole near the bus stop" in body["transcript"]

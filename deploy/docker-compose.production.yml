@@ -21,6 +21,9 @@ services:
       REDIS_URL: redis://redis:6379/0
       CORS_ORIGINS: ${APP_CORS_ORIGINS:?Set APP_CORS_ORIGINS in the root .env file}
       VOICE_WSS_BASE: wss://${VOICE_DOMAIN}/ws
+      CORE_API_SERVICE_TOKEN: ${CORE_API_SERVICE_TOKEN:?Set CORE_API_SERVICE_TOKEN in the root .env file}
+      SESSION_COOKIE_SECURE: "true"
+      AUTH_OTP_ECHO: "false"
 
   outbox_relay:
     environment:
@@ -38,6 +41,7 @@ services:
     environment:
       CORE_API_URL: http://core_api:8000
       SPEECH_AI_URL: http://speech_ai:8200
+      CORE_API_SERVICE_TOKEN: ${CORE_API_SERVICE_TOKEN:?Set CORE_API_SERVICE_TOKEN in the root .env file}
 
   speech_ai:
     ports: !override []

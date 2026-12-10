@@ -7,6 +7,8 @@ import pytest
 from awaaz_contracts.models import Category
 from core_api.modules.routing.rules import SEED, route_for
 
+pytestmark = pytest.mark.usefixtures("staff")
+
 # 30 phrases callers might say: misspellings, both scripts, whole sentences.
 PHRASES = [
     ("MG Road bus stop ke paas", "MG Road Metro Station"),

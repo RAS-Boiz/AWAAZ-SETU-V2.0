@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from core_api.db.session import SessionLocal
 from core_api.embeddings import embedder
+from core_api.modules.auth.api import router as auth_router
 from core_api.modules.complaints.api import router as complaints_router
 from core_api.modules.geo.api import router as geo_router
 from core_api.modules.geo.service import seed_landmarks
@@ -44,13 +45,18 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     loading.cancel()
 
 
+if not settings.core_api_service_token:
+    log.error("CORE_API_SERVICE_TOKEN is not set: the voice agent cannot file phone complaints")
+
 app = FastAPI(title="Awaaz Setu Core API", version="0.2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
+    allow_origins=settings.cors_origins,  # explicit origins: required with credentials
+    allow_credentials=True,  # the officer session cookie
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(auth_router)
 app.include_router(complaints_router)
 app.include_router(telephony_router)
 app.include_router(tickets_router)

@@ -17,6 +17,8 @@ from core_api.modules.understanding import llm
 from core_api.modules.understanding.service import pick_category
 from core_api.settings import settings
 
+pytestmark = pytest.mark.usefixtures("staff")
+
 GOLDEN = [
     json.loads(line)
     for line in (Path(__file__).parent / "golden" / "understand_hi.jsonl")

@@ -7,6 +7,8 @@ import pytest
 
 from core_api.settings import settings
 
+pytestmark = pytest.mark.usefixtures("staff")
+
 _keys = itertools.count()
 
 
@@ -200,7 +202,6 @@ async def test_sort_by_priority(client):
 @pytest.fixture
 def recordings(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "recordings_dir", str(tmp_path))
-    monkeypatch.setattr(settings, "internal_api_token", "secret")
     monkeypatch.setattr(settings, "public_api_base", "http://test")
     return tmp_path
 
@@ -212,10 +213,11 @@ async def test_recording_upload_and_signed_link(client, recordings):
         "complaint_id"
     ]
     wav = b"RIFF" + b"\x00" * 100
-    assert (await client.put(f"/recordings/{session_id}", content=wav)).status_code == 401
-    up = await client.put(
-        f"/recordings/{session_id}", content=wav, headers={"Authorization": "Bearer secret"}
-    )
+    anon = {"Authorization": ""}
+    assert (
+        await client.put(f"/recordings/{session_id}", content=wav, headers=anon)
+    ).status_code == 401
+    up = await client.put(f"/recordings/{session_id}", content=wav)
     assert up.status_code == 204
     detail = (await client.get(f"/tickets/{r['ticket_id']}")).json()
     assert detail["reporters"][0]["has_recording"] is True
