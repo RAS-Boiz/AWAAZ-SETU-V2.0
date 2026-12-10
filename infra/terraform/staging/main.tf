@@ -1,4 +1,4 @@
-# Week-1 staging: one EC2 instance in Mumbai with Docker, an Elastic IP, and three DNS records.
+# Week-1 staging: one EC2 instance in Mumbai with Docker, an Elastic IP, and four DNS records.
 # Move to ECS / RDS / ElastiCache around weeks 9-10.
 #
 #   cd infra/terraform/staging
@@ -107,7 +107,7 @@ resource "aws_eip" "staging" {
 }
 
 resource "aws_route53_record" "hosts" {
-  for_each = toset(["api-staging", "voice-staging", "dash-staging"])
+  for_each = toset(["api-staging", "voice-staging", "dash-staging", "speech-staging"])
   zone_id  = data.aws_route53_zone.main.zone_id
   name     = "${each.key}.${var.domain}"
   type     = "A"

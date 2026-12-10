@@ -11,3 +11,12 @@ voice-staging.awaazsetu.in {
 dash-staging.awaazsetu.in {
 	reverse_proxy dashboard:3000
 }
+
+# Shared speech service for teammates' local dashboards (SHARED_SPEECH_URL). speech_ai
+# rejects any request without the SPEECH_TEAM_TOKEN bearer token.
+speech-staging.awaazsetu.in {
+	request_body {
+		max_size 20MB
+	}
+	reverse_proxy speech_ai:8200
+}
