@@ -3,6 +3,7 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
+import { categoryColors, categoryLabels } from "./categories";
 
 export type TicketLocation = {
   id: string;
@@ -13,15 +14,6 @@ export type TicketLocation = {
   lat?: number | null;
   lng?: number | null;
   location_source?: "gps" | "geocoded" | "none";
-};
-
-const categoryColors: Record<string, string> = {
-  pothole: "#b45309",
-  water: "#1d4ed8",
-  garbage: "#15803d",
-  streetlight: "#7e22ce",
-  drain: "#0e7490",
-  other: "#475569",
 };
 
 const tileUrl = process.env.NEXT_PUBLIC_MAP_TILE_URL
@@ -120,12 +112,12 @@ export default function TicketMap({
       {!compact && <p className="mb-3 text-sm text-slate-600">
         {located} mapped · {tickets.length - located} without coordinates
       </p>}
-      <div ref={container} className={`z-0 rounded-lg border border-slate-200 ${compact ? "h-72" : "h-[min(60vh,520px)] min-h-72"}`} />
-      {!compact && <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm capitalize text-slate-600">
+      <div ref={container} className={`z-0 rounded-lg border border-slate-300 ${compact ? "h-72" : "h-[min(60vh,520px)] min-h-72"}`} />
+      {!compact && <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-700" aria-label="Map legend">
         {Object.entries(categoryColors).map(([category, color]) => (
           <li key={category} className="flex items-center gap-2">
             <span aria-hidden className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} />
-            {category}
+            {categoryLabels[category] ?? category}
           </li>
         ))}
       </ul>}
