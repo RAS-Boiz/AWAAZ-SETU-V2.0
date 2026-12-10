@@ -7,7 +7,7 @@ import { wardStatusLabel } from "../ward-label";
 
 const TicketMap = dynamic(() => import("../ticket-map"), {
   ssr: false,
-  loading: () => <p role="status">Loading map…</p>,
+  loading: () => <p role="status" className="text-sm text-slate-600">Loading map…</p>,
 });
 
 export default function ComplaintLocation({
@@ -33,8 +33,10 @@ export default function ComplaintLocation({
         if (response.ok) {
           const [result] = (await response.json()) as TicketLocation[];
           if (controller.signal.aborted) return;
-          if (result) setTicket(result);
-          if (result?.lat != null && result.lng != null) return;
+          if (result?.lat != null && result.lng != null) {
+            setTicket(result);
+            return;
+          }
         }
       } catch {
         // Retry a short-lived API failure while the confirmation is still open.
@@ -51,24 +53,20 @@ export default function ComplaintLocation({
   }, [apiUrl, ticketId]);
 
   return (
-    <section className="mt-6 border-t border-slate-200 pt-4" aria-label="Reported location">
-      <h2 className="mb-2 font-semibold text-slate-800">Reported location</h2>
-      {ticket && (
-        <p className="mb-3 text-sm font-medium text-slate-800">
-          {wardStatusLabel(ticket.ward, ticket.suggested_wards)}
-        </p>
-      )}
-      {ticket?.lat != null && ticket.lng != null ? (
+    <section className="mt-6 border-t border-slate-200 pt-5" aria-label="Reported location">
+      <h3 className="mb-2 font-semibold text-slate-900">Reported location</h3>
+      {ticket ? (
         <>
+          <p className="mb-2 text-sm font-medium text-slate-800">{wardStatusLabel(ticket.ward, ticket.suggested_wards)}</p>
           <p className="mb-3 text-sm text-slate-600">
-            {ticket.location_source === "geocoded" ? "Approximate area" : ticket.location_source === "map_pin" ? "Map pin" : "Attached device location"}
+            {ticket.location_source === "geocoded" ? "Approximate area" : "Attached device location"}
             {ticket.place_text && ` · ${ticket.place_text}`}
           </p>
           <TicketMap tickets={[ticket]} compact />
         </>
       ) : (
         <p role="status" className="text-sm text-slate-600">
-          {waiting ? "Checking for a map location…" : "No map pin is available for this report."}
+          {waiting ? "Checking for a map location…" : "A map location is not available yet. Your ticket is registered."}
         </p>
       )}
     </section>

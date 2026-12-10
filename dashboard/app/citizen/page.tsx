@@ -1,10 +1,9 @@
 "use client";
 
-import Link from "next/link";
-import dynamic from "next/dynamic";
-import { useCallback, useRef, useState } from "react";
-import { confirmationAnswer, correctedPlace, injuryAnswer, injuryQuestionAnswer } from "./answers";
 import ComplaintLocation from "./complaint-location";
+import dynamic from "next/dynamic";
+import { categoryColors, categoryLabels } from "../categories";
+import { useCallback, useRef, useState } from "react";
 import { createTurnRecorderTiming } from "./recording";
 
 const TicketMap = dynamic(() => import("../ticket-map"), { ssr: false });
@@ -21,39 +20,47 @@ const languages = [
   { code: "ta-IN", label: "தமிழ்", hello: "வணக்கம். உங்கள் பிரச்சனையைச் சொல்லுங்கள்.", place: "இந்த பிரச்சனை எங்கே உள்ளது? அருகிலுள்ள இடத்தைச் சொல்லுங்கள்.", injury: "இந்த பிரச்சனையால் யாருக்காவது காயம் ஏற்பட்டதா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.", confirm: "உங்கள் புகாரை மீண்டும் சொல்கிறேன். இது சரியா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.", correction: "சரி. பிரச்சனையை மீண்டும் சொல்லுங்கள்.", registered: (id: string) => `உங்கள் புகார் பதிவு செய்யப்பட்டது. டிக்கெட் எண் ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `உங்கள் புகார்: ${issue}. இடம்: ${place}. காயம் குறித்த தகவல்: ${injury === "yes" ? "ஆம்" : injury === "no" ? "இல்லை" : injury}. டிக்கெட் எண் ${id}.` },
   { code: "bn-IN", label: "বাংলা", hello: "নমস্কার। আপনার সমস্যাটি বলুন।", place: "সমস্যাটি কোথায়? কাছের কোনো পরিচিত জায়গার নাম বলুন।", injury: "এই সমস্যায় কেউ কি আহত হয়েছেন? হ্যাঁ বা না বলুন।", confirm: "আপনার অভিযোগটি আবার বলছি। এটি কি ঠিক? হ্যাঁ বা না বলুন।", correction: "ঠিক আছে। সমস্যাটি আবার বলুন।", registered: (id: string) => `আপনার অভিযোগ নথিভুক্ত হয়েছে। টিকিট নম্বর ${id}।`, readback: (issue: string, place: string, injury: string, id: string) => `আপনার অভিযোগ: ${issue}। স্থান: ${place}। আঘাতের তথ্য: ${injury === "yes" ? "হ্যাঁ" : injury === "no" ? "না" : injury}। টিকিট নম্বর ${id}।` },
   { code: "mr-IN", label: "मराठी", hello: "नमस्कार. तुमची समस्या सांगा.", place: "ही समस्या कुठे आहे? जवळची ओळखीची जागा सांगा.", injury: "या समस्येमुळे कोणाला दुखापत झाली आहे का? हो किंवा नाही सांगा.", confirm: "तुमची तक्रार पुन्हा सांगतो. हे बरोबर आहे का? हो किंवा नाही सांगा.", correction: "ठीक आहे. समस्या पुन्हा सांगा.", registered: (id: string) => `तुमची तक्रार नोंदवली आहे. तिकीट क्रमांक ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `तुमची तक्रार: ${issue}. ठिकाण: ${place}. दुखापतीची माहिती: ${injury === "yes" ? "हो" : injury === "no" ? "नाही" : injury}. तिकीट क्रमांक ${id}.` },
+  { code: "kn-IN", label: "ಕನ್ನಡ", hello: "ನಮಸ್ಕಾರ. ನಿಮ್ಮ ಸಮಸ್ಯೆಯನ್ನು ವಿವರಿಸಿ.", place: "ಈ ಸಮಸ್ಯೆ ಎಲ್ಲಿದೆ? ಹತ್ತಿರದ ಗುರುತಿನ ಸ್ಥಳವನ್ನು ತಿಳಿಸಿ.", injury: "ಈ ಸಮಸ್ಯೆಯಿಂದ ಯಾರಿಗಾದರೂ ಗಾಯವಾಗಿದೆಯೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಎಂದು ಹೇಳಿ.", confirm: "ನಿಮ್ಮ ದೂರನ್ನು ಮತ್ತೆ ಹೇಳುತ್ತಿದ್ದೇನೆ. ಇದು ಸರಿಯಾಗಿದೆಯೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಎಂದು ಹೇಳಿ.", correction: "ಸರಿ. ಸಮಸ್ಯೆಯನ್ನು ಮತ್ತೊಮ್ಮೆ ವಿವರಿಸಿ.", registered: (id: string) => `ನಿಮ್ಮ ದೂರು ದಾಖಲಾಗಿದೆ. ಟಿಕೆಟ್ ಸಂಖ್ಯೆ ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `ನಿಮ್ಮ ದೂರು: ${issue}. ಸ್ಥಳ: ${place}. ಗಾಯದ ಮಾಹಿತಿ: ${injury === "yes" ? "ಹೌದು" : injury === "no" ? "ಇಲ್ಲ" : injury}. ಟಿಕೆಟ್ ಸಂಖ್ಯೆ ${id}.` },
+  { code: "ml-IN", label: "മലയാളം", hello: "നമസ്കാരം. നിങ്ങളുടെ പ്രശ്നം വിശദീകരിക്കൂ.", place: "ഈ പ്രശ്നം എവിടെയാണ്? അടുത്തുള്ള ഒരു അടയാളസ്ഥലം പറയൂ.", injury: "ഈ പ്രശ്നം കാരണം ആർക്കെങ്കിലും പരിക്കേറ്റോ? അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയൂ.", confirm: "നിങ്ങളുടെ പരാതി വീണ്ടും പറയാം. ഇത് ശരിയാണോ? അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയൂ.", correction: "ശരി. പ്രശ്നം വീണ്ടും വിശദീകരിക്കൂ.", registered: (id: string) => `നിങ്ങളുടെ പരാതി രജിസ്റ്റർ ചെയ്തു. ടിക്കറ്റ് നമ്പർ ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `നിങ്ങളുടെ പരാതി: ${issue}. സ്ഥലം: ${place}. പരിക്കിന്റെ വിവരം: ${injury === "yes" ? "അതെ" : injury === "no" ? "ഇല്ല" : injury}. ടിക്കറ്റ് നമ്പർ ${id}.` },
 ];
 type Language = (typeof languages)[number];
 type Category = "pothole" | "water" | "garbage" | "streetlight" | "drain" | "other";
-type Phase = "idle" | "listening" | "transcribing" | "review" | "submitting" | "done" | "error";
+type Phase = "idle" | "listening" | "transcribing" | "submitting" | "done" | "error";
 type Step = "issue" | "place" | "injury" | "confirm";
 type ChatLine = { role: "agent" | "citizen"; text: string };
 
 function detectCategory(text: string): Category {
   const value = text.toLocaleLowerCase();
   const rules: [Category, string[]][] = [
-    ["pothole", ["pothole", "road", "गड्ढा", "सड़क", "குழி", "சாலை", "রাস্তা", "গর্ত", "గుంత", "రోడ్డు"]],
-    ["water", ["water", "tap", "पानी", "नल", "தண்ணீர்", "குடிநீர்", "পানি", "জল", "నీరు", "తాగునీరు", "కుళాయి"]],
-    ["garbage", ["garbage", "trash", "कचरा", "குப்பை", "আবর্জনা", "ময়লা", "చెత్త"]],
-    ["streetlight", ["streetlight", "street light", "light", "बत्ती", "விளக்கு", "বাতি", "వీధి దీపం"]],
-    ["drain", ["drain", "sewage", "नाली", "கழிவுநீர்", "নর্দমা", "మురుగు", "కాలువ"]],
+    ["pothole", ["pothole", "road", "गड्ढा", "सड़क", "குழி", "சாலை", "রাস্তা", "গর্ত", "గుంత", "రోడ్డు", "ಗುಂಡಿ", "ರಸ್ತೆ", "കുഴി", "റോഡ്"]],
+    ["water", ["water", "tap", "पानी", "नल", "தண்ணீர்", "குடிநீர்", "পানি", "জল", "నీరు", "తాగునీరు", "కుళాయి", "ನೀರು", "ಕುಡಿಯುವ ನೀರು", "വെള്ളം", "കുടിവെള്ളം"]],
+    ["garbage", ["garbage", "trash", "कचरा", "குப்பை", "আবর্জনা", "ময়লা", "చెత్త", "ಕಸ", "ತ್ಯಾಜ್ಯ", "മാലിന്യം", "ചവറ്"]],
+    ["streetlight", ["streetlight", "street light", "light", "बत्ती", "விளக்கு", "বাতি", "వీధి దీపం", "ಬೀದಿ ದೀಪ", "തെരുവ് വിളക്ക്"]],
+    ["drain", ["drain", "sewage", "नाली", "கழிவுநீர்", "নর্দমা", "మురుగు", "కాలువ", "ಚರಂಡಿ", "ಒಳಚರಂಡಿ", "ഓട", "അഴുക്കുചാൽ"]],
   ];
   return rules.find(([, words]) => words.some((word) => value.includes(word)))?.[0] ?? "other";
 }
 
-const summaryLabels: Record<string, [string, string, string, string, string]> = {
-  "en-IN": ["Issue", "Location", "Injury reported", "Yes", "No"],
-  "hi-IN": ["समस्या", "जगह", "चोट", "हाँ", "नहीं"],
-  "te-IN": ["సమస్య", "స్థలం", "గాయం", "అవును", "కాదు"],
-  "ta-IN": ["பிரச்சனை", "இடம்", "காயம்", "ஆம்", "இல்லை"],
-  "bn-IN": ["সমস্যা", "স্থান", "আঘাত", "হ্যাঁ", "না"],
-  "mr-IN": ["समस्या", "ठिकाण", "दुखापत", "हो", "नाही"],
-};
+function normalizeAnswer(text: string): string {
+  return text.toLocaleLowerCase().normalize("NFC").replace(/[.,!?;:。？！、]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function isYes(text: string): boolean {
+  const value = normalizeAnswer(text);
+  return /(?:^|\s)(?:yes|yeah|yep|correct|right|haan|han|ha|ji)(?:$|\s)/i.test(value)
+    || ["होय", "हो", "बरोबर", "हां", "हाँ", "जी", "ठीक है", "হ্যাঁ", "হ্যা", "ঠিক আছে", "ஆம்", "ஆமாம்", "ஆமா", "சரி", "అవును", "అవునండి", "సరే", "ಹೌದು", "ಸರಿ", "അതെ", "ശരി"].some((word) => value.includes(word));
+}
+
+function isNo(text: string): boolean {
+  const value = normalizeAnswer(text);
+  return /(?:^|\s)(?:no|nope|wrong|incorrect|nahin|nahi)(?:$|\s)/i.test(value)
+    || ["नहीं", "नही", "नाही", "இல்லை", "இல்ல", "வேண்டாம்", "না", "নয়", "కాదు", "కాదండి", "లేదు", "వద్దు", "ಇಲ್ಲ", "ಅಲ್ಲ", "ഇല്ല", "അല്ല"].some((word) => value.includes(word));
+}
 
 export default function CitizenCall() {
   const [language, setLanguage] = useState<Language>(languages[0]);
   const [autoDetectLanguage, setAutoDetectLanguage] = useState(true);
   const [phase, setPhase] = useState<Phase>("idle");
-  const [recording, setRecording] = useState(false);
   const [step, setStep] = useState<Step>("issue");
   const [issue, setIssue] = useState("");
   const [place, setPlace] = useState("");
@@ -80,16 +87,19 @@ export default function CitizenCall() {
   const [selectedPin, setSelectedPin] = useState<{ lat: number; lng: number } | null>(null);
 
   const choosePin = useCallback((lat: number, lng: number) => {
-    setSelectedPin({ lat, lng: ((lng + 180) % 360 + 360) % 360 - 180 });
+    const pin = { lat, lng: ((lng + 180) % 360 + 360) % 360 - 180 };
+    positionRef.current = { ...pin, location_source: "map_pin" };
+    setSelectedPin(pin);
+    setLocationStatus("attached");
   }, []);
 
-  const clearLocation = useCallback(() => {
+  const clearLocation = () => {
     locationRequest.current++;
     positionRef.current = null;
     setLocationStatus("idle");
     setSelectedPin(null);
     setShowPicker(false);
-  }, []);
+  };
 
   const attachLocation = () => {
     if (!navigator.geolocation) {
@@ -97,6 +107,8 @@ export default function CitizenCall() {
       return;
     }
     const request = ++locationRequest.current;
+    setShowPicker(false);
+    setSelectedPin(null);
     setLocationStatus("loading");
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
@@ -122,23 +134,6 @@ export default function CitizenCall() {
   const listenRef = useRef<(prompt: string) => void>(() => undefined);
   const submitRef = useRef<() => Promise<void>>(async () => undefined);
   const submittedRef = useRef(false);
-
-  const readSummary = useCallback(() => {
-    if (!issueRef.current.trim() || !placeRef.current.trim() || !injuryRef.current) {
-      setPhase("review");
-      return;
-    }
-    const current = languageRef.current;
-    const [issueLabel, placeLabel, injuryLabel, yes, no] = summaryLabels[current.code];
-    const injuryAnswer = injuryRef.current === "yes" ? yes : no;
-    const sentence = (value: string) => value.replace(/[.!?।]+$/u, "");
-    stepRef.current = "confirm";
-    setStep("confirm");
-    listenRef.current(
-      `${issueLabel}: ${sentence(issueRef.current)}. ${placeLabel}: ${sentence(placeRef.current)}. ` +
-      `${injuryLabel}: ${injuryAnswer}. ${current.confirm}`,
-    );
-  }, []);
 
   const speak = useCallback((text: string, after?: () => void) => {
     if (!text.trim()) { after?.(); return; }
@@ -234,67 +229,43 @@ export default function CitizenCall() {
     } else if (currentStep === "place") {
       placeRef.current = answer; setPlace(answer); stepRef.current = "injury"; setStep("injury");
       void aiReply("injury", answer).then((reply) => listenRef.current(reply ?? languageRef.current.injury));
-    } else {
-      const replacement = correctedPlace(answer, placeRef.current);
-      if (replacement) {
-        if (replacement !== placeRef.current) clearLocation();
-        placeRef.current = replacement;
-        setPlace(replacement);
-        if (currentStep === "confirm") readSummary();
-        else listenRef.current(languageRef.current.injury);
-        return;
-      }
-
-      if (currentStep === "confirm" && confirmationAnswer(answer) === "yes") {
-        void submitRef.current();
-        return;
-      }
-
-      const injuryResponse = currentStep === "injury"
-        ? injuryQuestionAnswer(answer)
-        : confirmationAnswer(answer) ? null : injuryAnswer(answer);
-      if (injuryResponse) {
-        injuryRef.current = injuryResponse;
-        setInjury(injuryResponse);
-        readSummary();
-      } else if (currentStep === "injury") {
-        listenRef.current(languageRef.current.injury);
+    } else if (currentStep === "injury") {
+      injuryRef.current = isYes(answer) ? "yes" : isNo(answer) ? "no" : answer;
+      setInjury(injuryRef.current); stepRef.current = "confirm"; setStep("confirm");
+      const summary = `I understood: ${issueRef.current}. Location: ${placeRef.current}. Injury reported: ${injuryRef.current}. Is this correct?`;
+      void aiReply("confirm", answer).then((reply) => listenRef.current(reply ?? `${summary} ${languageRef.current.confirm}`));
+    } else if (currentStep === "confirm") {
+      if (isYes(answer)) void submitRef.current();
+      else if (isNo(answer)) {
+        issueRef.current = ""; placeRef.current = ""; injuryRef.current = "";
+        setIssue(""); setPlace(""); setInjury(""); stepRef.current = "issue"; setStep("issue");
+        void aiReply("issue", answer).then((reply) => listenRef.current(reply ?? languageRef.current.correction));
       } else {
-        setPhase("review");
+        void aiReply("confirm", answer).then((reply) => listenRef.current(reply ?? languageRef.current.confirm));
       }
     }
-  }, [aiReply, clearLocation, readSummary]);
+  }, [aiReply]);
 
   const listen = useCallback((prompt: string) => {
     setPhase("listening"); setMessage(prompt); setLines((old) => [...old, { role: "agent", text: prompt }]);
-    const currentStep = stepRef.current;
     const startRecording = async () => {
-      let stream: MediaStream | undefined;
-      let context: AudioContext | undefined;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (submittedRef.current) {
-          stream.getTracks().forEach((track) => track.stop());
-          return;
-        }
-        const microphone = stream;
-        activeStream.current = microphone;
-        const recorderInstance = new MediaRecorder(microphone);
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        activeStream.current = stream;
+        const recorderInstance = new MediaRecorder(stream);
         recorder.current = recorderInstance;
         const chunks: BlobPart[] = [];
         recorderInstance.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-        const timing = createTurnRecorderTiming(currentStep === "issue" || currentStep === "place");
+        const timing = createTurnRecorderTiming(stepRef.current === "issue" || stepRef.current === "place");
         let endReason: ReturnType<typeof timing.observe> = null;
-        context = new AudioContext();
-        const audioContext = context;
-        const analyser = audioContext.createAnalyser();
+        let startedAt = 0;
+        const context = new AudioContext();
+        const analyser = context.createAnalyser();
         analyser.fftSize = 1024;
-        audioContext.createMediaStreamSource(microphone).connect(analyser);
+        context.createMediaStreamSource(stream).connect(analyser);
         const samples = new Uint8Array(analyser.fftSize);
         let timer = 0;
-        let startedAt = 0;
         const watchSilence = () => {
-          if (recorderInstance.state !== "recording") return;
           analyser.getByteTimeDomainData(samples);
           let power = 0;
           for (const value of samples) { const centered = (value - 128) / 128; power += centered * centered; }
@@ -305,36 +276,23 @@ export default function CitizenCall() {
         };
         recorderInstance.onstop = async () => {
           window.clearTimeout(timer);
-          microphone.getTracks().forEach((track) => track.stop());
-          if (recorder.current !== recorderInstance) {
-            await audioContext.close();
-            return;
-          }
-          recorder.current = null;
-          activeStream.current = null;
-          stopRecording.current = null;
-          setRecording(false);
-          await audioContext.close();
-          if (submittedRef.current) return;
-          if (endReason === "time-limit") {
-            setPhase("error");
-            setMessage("The recording reached its limit while you were speaking. Tap Continue and try again with a shorter answer.");
-            return;
-          }
+          window.clearTimeout(timer);
+          stream.getTracks().forEach((track) => track.stop()); activeStream.current = null;
+          await context.close();
           const blob = new Blob(chunks, { type: recorderInstance.mimeType || "audio/webm" });
+          if (endReason === "time-limit") { setPhase("error"); setMessage("The recording reached its limit while you were speaking. Tap Continue and try again with a shorter answer."); return; }
           if (endReason === "no-speech" || !blob.size) { setPhase("error"); setMessage("I didn’t hear speech. Tap Continue and try again, speaking closer to the microphone."); return; }
           setPhase("transcribing"); setMessage("I heard you. Transcribing your answer…");
           try {
             const form = new FormData();
             form.append("audio", blob, "answer.webm");
-            if (currentStep === "place") form.append("context", "bengaluru_location");
-            form.append("language", autoDetectRef.current && currentStep === "issue" ? "unknown" : languageRef.current.code);
+            if (stepRef.current === "place") form.append("context", "bengaluru_location");
+            form.append("language", autoDetectRef.current && stepRef.current === "issue" ? "unknown" : languageRef.current.code);
             const response = await fetch(`${SPEECH_AI_URL}/transcribe`, {
               method: "POST", headers: speechHeaders, body: form,
             });
             if (!response.ok) throw new Error(`Speech service returned ${response.status}`);
             const data = (await response.json()) as { text: string; language?: string };
-            if (submittedRef.current) return;
             if (!data.text.trim()) throw new Error("No words were recognized");
             if (autoDetectRef.current && stepRef.current === "issue") {
               const match = detectedLanguage(data.language);
@@ -356,14 +314,9 @@ export default function CitizenCall() {
         };
         recorderInstance.start(250);
         startedAt = performance.now();
-        stopRecording.current = () => { if (recorderInstance.state !== "inactive") recorderInstance.stop(); };
-        setRecording(true);
         watchSilence();
+        stopRecording.current = () => { if (recorderInstance.state !== "inactive") recorderInstance.stop(); };
       } catch (error) {
-        stream?.getTracks().forEach((track) => track.stop());
-        if (context) void context.close().catch(() => undefined);
-        activeStream.current = null;
-        setRecording(false);
         setPhase("error");
         setMessage(`Microphone unavailable: ${error instanceof Error ? error.message : "allow microphone access and retry"}`);
       }
@@ -390,7 +343,6 @@ export default function CitizenCall() {
     clearLocation();
     stopRecording.current?.(); activeStream.current?.getTracks().forEach((track) => track.stop());
     window.speechSynthesis.cancel();
-    setRecording(false);
     autoDetectRef.current = true;
     setAutoDetectLanguage(true);
     languageRef.current = languages[0];
@@ -401,138 +353,234 @@ export default function CitizenCall() {
 
   const continueAfterError = () => {
     if (autoDetectRef.current && stepRef.current === "issue") { listen(""); return; }
-    if (step === "confirm") { readSummary(); return; }
-    listen(step === "issue" ? languageRef.current.hello : step === "place" ? languageRef.current.place : languageRef.current.injury);
+    listen(step === "issue" ? languageRef.current.hello : step === "place" ? languageRef.current.place : step === "injury" ? languageRef.current.injury : languageRef.current.confirm);
   };
 
+  const steps: { id: Step; label: string }[] = [
+    { id: "issue", label: "Describe the problem" },
+    { id: "place", label: "Location" },
+    { id: "injury", label: "Safety check" },
+    { id: "confirm", label: "Confirm and file" },
+  ];
+  const currentStepIndex = phase === "idle" ? -1 : phase === "done" ? steps.length : steps.findIndex((item) => item.id === step);
+  const injuryLabel = injury === "yes" ? "Yes" : injury === "no" ? "No" : injury;
+  const primaryButton = "inline-flex items-center justify-center gap-2 rounded-md bg-navy-800 px-5 py-3 font-semibold text-white shadow-sm hover:bg-navy-900 disabled:cursor-not-allowed disabled:bg-slate-400";
+  const secondaryButton = "inline-flex items-center justify-center gap-2 rounded-md border-2 border-navy-800 bg-white px-5 py-2.5 font-semibold text-navy-900 hover:bg-navy-50";
+
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col px-5 py-8 sm:px-8">
-      <Link href="/" className="mb-8 text-sm text-teal-800 hover:underline">← Officer dashboard</Link>
-      <header className="mb-8">
-        <p className="mb-2 text-sm font-semibold uppercase tracking-[0.2em] text-teal-700">Awaaz Setu · Citizen voice agent</p>
-        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Let’s report this together.</h1>
-        <p className="mt-3 max-w-xl text-slate-600">The agent will ask what happened, where it happened, whether anyone was hurt, then read the complaint back before filing.</p>
-      </header>
+    <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+      <div className="mb-6 border-b border-slate-300 pb-6">
+        <p className="text-sm font-semibold uppercase tracking-wider text-navy-700">Citizen services</p>
+        <h1 className="mt-1 text-3xl font-bold tracking-tight text-navy-950 sm:text-4xl">Report a civic problem</h1>
+        <p className="mt-3 max-w-2xl text-lg text-slate-700">
+          Speak in your own language. Awaaz Setu will ask what happened, where it is and whether anyone was hurt,
+          read your complaint back to you, and give you a ticket number.
+        </p>
+      </div>
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
-      <label htmlFor="language" className="mb-2 block text-sm font-medium">Conversation language</label>
-        <select id="language" value={autoDetectLanguage ? "auto" : language.code} disabled={phase === "listening" || phase === "transcribing" || phase === "submitting"}
-          onChange={(event) => {
-            if (event.target.value === "auto") { autoDetectRef.current = true; setAutoDetectLanguage(true); return; }
-            const selected = languages.find((item) => item.code === event.target.value) ?? languages[0];
-            languageRef.current = selected; setLanguage(selected); autoDetectRef.current = false; setAutoDetectLanguage(false);
-          }}
-          className="mb-6 w-full rounded-xl border border-slate-300 bg-white px-4 py-3">
-          <option value="auto">Detect automatically from your first response</option>
-          {languages.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
-        </select>
+      <div role="note" className="mb-6 border-l-4 border-saffron-700 bg-amber-50 px-4 py-3 text-amber-950">
+        <strong>Emergency?</strong> If someone is badly hurt or in danger, call <strong>112</strong> now.
+        Use this service for civic problems such as roads, water supply, garbage, streetlights and drains.
+      </div>
 
-        <div className="mb-5 max-h-[360px] min-h-40 space-y-3 overflow-y-auto rounded-2xl bg-slate-50 p-4" aria-live="polite">
-          {lines.length === 0 && <p className="pt-10 text-center text-sm text-slate-500">Your conversation will appear here.</p>}
-          {lines.map((line, index) => <div key={`${index}-${line.role}`} className={`flex ${line.role === "citizen" ? "justify-end" : "justify-start"}`}>
-            <div className={`max-w-[88%] rounded-2xl px-4 py-3 ${line.role === "citizen" ? "bg-teal-800 text-white" : "bg-white text-slate-900 shadow-sm"}`}>
-              <p className="mb-1 text-[10px] font-bold uppercase tracking-wide opacity-70">{line.role === "citizen" ? "You" : "Awaaz Setu"}</p>
-              <p>{line.text}</p>
-            </div>
-          </div>)}
-        </div>
-
-        {phase === "listening" && <div className="mb-4 flex items-center gap-3 rounded-xl bg-amber-50 p-3 text-amber-950"><span className="h-3 w-3 animate-pulse rounded-full bg-amber-500" />{recording ? "Listening. Speak naturally, or tap Finish answer when you’re done." : "Getting ready to listen…"}</div>}
-        {phase === "transcribing" && <div className="mb-4 flex items-center gap-3 rounded-xl bg-sky-50 p-3 text-sky-950"><span className="h-3 w-3 animate-pulse rounded-full bg-sky-500" />Transcribing your answer…</div>}
-        {phase === "idle" && <button onClick={begin} className="rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white hover:bg-teal-900">Start conversation</button>}
-        {phase === "error" && <div className="flex flex-wrap gap-3"><p className="basis-full text-sm text-rose-700">{message}</p><button onClick={continueAfterError} className="rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white">Continue conversation</button></div>}
-        {phase === "review" && (
-          <div className="space-y-3 rounded-xl border border-slate-200 p-4 text-sm">
-            <p>Correct the complaint details, then review them before registering.</p>
-            <label className="block">Issue
-              <input value={issue} onChange={(event) => {
-                issueRef.current = event.target.value;
-                setIssue(event.target.value);
-              }} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" />
-            </label>
-            <label className="block">Anyone injured?
-              <select value={injury} onChange={(event) => {
-                injuryRef.current = event.target.value;
-                setInjury(event.target.value);
-              }} className="mt-1 block rounded-lg border border-slate-300 px-3 py-2">
-                <option value="yes">Yes</option>
-                <option value="no">No</option>
-              </select>
-            </label>
-            <button type="button" onClick={readSummary} disabled={!issue.trim() || !place.trim()}
-              className="rounded-lg bg-teal-800 px-3 py-2 font-medium text-white disabled:opacity-50">
-              Read corrected complaint
-            </button>
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <section className="rounded-md border border-slate-200 bg-white shadow-sm" aria-labelledby="complaint-heading">
+          <div className="border-b border-slate-200 bg-navy-50 px-5 py-4 sm:px-6">
+            <h2 id="complaint-heading" className="text-xl font-semibold text-navy-950">Voice complaint</h2>
+            <ol className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Complaint steps">
+              {steps.map((item, index) => {
+                const complete = index < currentStepIndex;
+                const current = index === currentStepIndex;
+                return (
+                  <li key={item.id} aria-current={current ? "step" : undefined}
+                    className={`flex items-center gap-2 rounded border-b-4 bg-white px-2.5 py-2 text-sm ${complete ? "border-tricolour-green text-slate-800" : current ? "border-saffron font-semibold text-navy-950" : "border-slate-200 text-slate-500"}`}>
+                    <span aria-hidden className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${complete ? "bg-tricolour-green text-white" : current ? "bg-navy-800 text-white" : "bg-slate-200 text-slate-600"}`}>
+                      {complete ? "✓" : index + 1}
+                    </span>
+                    <span>{item.label}<span className="sr-only">{complete ? " (done)" : current ? " (current step)" : ""}</span></span>
+                  </li>
+                );
+              })}
+            </ol>
           </div>
-        )}
-        {step === "confirm" && phase === "listening" && <button onClick={() => void submitComplaint()} className="ml-3 rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white">Confirm and register</button>}
-        {phase === "submitting" && <button disabled className="rounded-xl bg-slate-300 px-5 py-3 font-semibold">Registering complaint…</button>}
-        {phase === "done" && <div className="flex flex-wrap items-center gap-3"><p className="rounded-xl bg-emerald-50 p-4 font-semibold text-emerald-900">Ticket {ticketNumber} registered.</p><button onClick={() => speak(languageRef.current.readback(issueRef.current, placeRef.current, injuryRef.current, ticketNumber))} className="rounded-xl border border-teal-800 px-5 py-3 font-semibold text-teal-900">Repeat complaint aloud</button><button onClick={reset} className="rounded-xl border border-slate-300 px-5 py-3 font-semibold">Start another report</button></div>}
-        {phase === "listening" && recording && <button onClick={() => stopRecording.current?.()} className="ml-3 rounded-xl border border-slate-300 px-5 py-3 font-semibold">Finish answer</button>}
-        {phase === "done" && ticketId && (
-          <ComplaintLocation key={ticketId} apiUrl={API_URL} ticketId={ticketId} />
-        )}
 
-        {phase !== "idle" && <div className="mt-6 border-t border-slate-200 pt-4 text-sm text-slate-600">
-          <p className="font-semibold text-slate-800">Complaint details captured</p>
-          <p className="mt-1">Issue: {issue || "waiting for your answer"} · Location: {place || "not asked yet"} · Injury: {injury || "not asked yet"}</p>
-          <p className="mt-2">Conversation step: {step}</p>
-        </div>}
-        {phase !== "idle" && phase !== "submitting" && phase !== "done" && (
-          <div className="mt-4 border-t border-slate-200 pt-4 text-sm">
-            {(step === "injury" || phase === "review") && (
-              <label className="mb-4 block">
-                <span className="font-medium text-slate-800">Check or correct the reported place</span>
-                <input
-                  value={place}
-                  maxLength={2000}
-                  onChange={(event) => {
-                    placeRef.current = event.target.value;
-                    setPlace(event.target.value);
-                  }}
-                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"
-                />
-              </label>
-            )}
-            <p className="mb-2 text-slate-600">If you’re at the issue, you can attach your device location.</p>
-            {locationStatus === "attached" || locationStatus === "loading" ? (
-              <button type="button" onClick={clearLocation} className="font-medium text-teal-800 underline">
-                {locationStatus === "attached" ? "Remove attached location" : "Cancel location lookup"}
-              </button>
-            ) : (
-              <button type="button" onClick={attachLocation} className="font-medium text-teal-800 underline">
-                Use my current location
-              </button>
-            )}
-            {locationStatus !== "attached" && locationStatus !== "loading" && (
-              <button type="button" onClick={() => setShowPicker((open) => !open)}
-                aria-expanded={showPicker} className="ml-4 font-medium text-teal-800 underline">
-                {showPicker ? "Close location map" : "Choose a location on the map"}
-              </button>
-            )}
-            {showPicker && locationStatus !== "attached" && locationStatus !== "loading" && (
-              <div className="mt-3">
-                <p className="mb-2 text-slate-600">Click the issue location, or focus the map and press Enter to select its center.</p>
-                <TicketMap tickets={[]} compact onPick={choosePin} selectedPoint={selectedPin} />
-                <button type="button" disabled={!selectedPin} onClick={() => {
-                  if (!selectedPin) return;
-                  positionRef.current = { ...selectedPin, location_source: "map_pin" };
-                  setLocationStatus("attached");
-                  setShowPicker(false);
-                }} className="mt-2 rounded-lg border border-slate-300 px-3 py-2 font-medium disabled:opacity-50">
-                  Attach selected pin
-                </button>
+          <div className="p-5 sm:p-6">
+            <label htmlFor="language" className="mb-1 block font-semibold text-slate-900">Language</label>
+            <p id="language-hint" className="mb-2 text-sm text-slate-600">Choose a language, or let the service detect it from your first answer.</p>
+            <select id="language" aria-describedby="language-hint" value={autoDetectLanguage ? "auto" : language.code} disabled={phase === "listening" || phase === "transcribing" || phase === "submitting"}
+              onChange={(event) => {
+                if (event.target.value === "auto") { autoDetectRef.current = true; setAutoDetectLanguage(true); return; }
+                const selected = languages.find((item) => item.code === event.target.value) ?? languages[0];
+                languageRef.current = selected; setLanguage(selected); autoDetectRef.current = false; setAutoDetectLanguage(false);
+              }}
+              className="mb-6 w-full rounded-md border-2 border-slate-400 bg-white px-3 py-2.5 disabled:bg-slate-100 disabled:text-slate-500 sm:max-w-md">
+              <option value="auto">Detect automatically from your first answer</option>
+              {languages.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
+            </select>
+
+            <h3 className="mb-2 font-semibold text-slate-900">Conversation</h3>
+            <div className="mb-5 max-h-[380px] min-h-44 space-y-3 overflow-y-auto rounded-md border border-slate-200 bg-slate-50 p-4" aria-live="polite">
+              {lines.length === 0 && (
+                <div className="flex flex-col items-center gap-3 py-6 text-center text-slate-600">
+                  <span aria-hidden className="flex h-14 w-14 items-center justify-center rounded-full bg-navy-100 text-navy-800"><MicIcon className="h-7 w-7" /></span>
+                  <p className="max-w-sm">Press <strong>Start speaking</strong> and describe the problem. Your conversation will appear here.</p>
+                </div>
+              )}
+              {lines.map((line, index) => <div key={`${index}-${line.role}`} className={`flex ${line.role === "citizen" ? "justify-end" : "justify-start"}`}>
+                <div className={`max-w-[88%] rounded-lg px-4 py-3 ${line.role === "citizen" ? "bg-navy-800 text-white" : "border border-slate-200 border-l-4 border-l-saffron bg-white text-slate-900"}`}>
+                  <p className="mb-1 text-[11px] font-bold uppercase tracking-wide opacity-75">{line.role === "citizen" ? "You" : "Awaaz Setu"}</p>
+                  <p>{line.text}</p>
+                </div>
+              </div>)}
+            </div>
+
+            {phase === "listening" && <div className="mb-4 flex items-center gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-950"><span aria-hidden className="relative flex h-3 w-3"><span className="absolute h-full w-full animate-ping rounded-full bg-amber-500 opacity-75" /><span className="relative h-3 w-3 rounded-full bg-amber-600" /></span>Listening… pause when you finish speaking.</div>}
+            {phase === "transcribing" && <div className="mb-4 flex items-center gap-3 rounded-md border border-sky-300 bg-sky-50 p-3 text-sky-950"><span aria-hidden className="h-3 w-3 animate-pulse rounded-full bg-sky-600" />Transcribing your answer…</div>}
+            {phase === "error" && <div role="alert" className="mb-4 border-l-4 border-rose-700 bg-rose-50 px-4 py-3 text-rose-900">{message}</div>}
+
+            {phase === "done" && (
+              <div className="mb-5 rounded-md border-2 border-tricolour-green bg-emerald-50 p-5 text-center">
+                <p className="text-xl font-bold text-emerald-950">Complaint registered</p>
+                <p className="mt-2 text-slate-700">Your ticket number is</p>
+                <p className="mt-1 font-mono text-3xl font-bold tracking-wider text-navy-950">{ticketNumber}</p>
+                <p className="mt-2 text-sm text-slate-700">Please note this number. You will need it to follow up on your complaint.</p>
               </div>
             )}
-            <p role="status" className="mt-2 text-slate-600">
-              {locationStatus === "attached" && (positionRef.current?.location_source === "map_pin" ? "Map pin attached." : "Device location attached.")}
-              {locationStatus === "loading" && "Finding your location. You can submit without it."}
-              {locationStatus === "unavailable" && "Location unavailable. You can still file with the spoken place."}
-            </p>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {phase === "idle" && <button onClick={begin} className={`${primaryButton} px-6 py-3.5 text-lg`}><MicIcon className="h-5 w-5" />Start speaking</button>}
+              {phase === "error" && <button onClick={continueAfterError} className={primaryButton}>Continue conversation</button>}
+              {step === "confirm" && phase === "listening" && <button onClick={() => void submitComplaint()} className={primaryButton}>Confirm and register</button>}
+              {phase === "submitting" && <button disabled className={primaryButton}>Registering complaint…</button>}
+              {phase === "listening" && <button onClick={() => stopRecording.current?.()} className={secondaryButton}>Stop listening</button>}
+              {phase === "done" && <>
+                <button onClick={() => speak(languageRef.current.readback(issueRef.current, placeRef.current, injuryRef.current, ticketNumber))} className={secondaryButton}>Repeat complaint aloud</button>
+                <button onClick={reset} className={secondaryButton}>Start another report</button>
+              </>}
+            </div>
+
+            {phase === "done" && ticketId && (
+              <ComplaintLocation key={ticketId} apiUrl={API_URL} ticketId={ticketId} />
+            )}
+
+            {phase !== "idle" && <div className="mt-6 border-t border-slate-200 pt-5">
+              <h3 className="mb-2 font-semibold text-slate-900">Your complaint so far</h3>
+              <dl className="divide-y divide-slate-200 rounded-md border border-slate-200 text-sm">
+                {[
+                  ["Problem", issue || "Waiting for your answer"],
+                  ["Type of problem", issue ? categoryLabels[detectCategory(issue)] : "Not known yet"],
+                  ["Location", place || "Not asked yet"],
+                  ["Anyone injured", injuryLabel || "Not asked yet"],
+                ].map(([term, value]) => (
+                  <div key={term} className="grid gap-1 px-4 py-2.5 sm:grid-cols-[10rem_1fr]">
+                    <dt className="font-semibold text-slate-700">{term}</dt>
+                    <dd className="text-slate-900">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>}
+
+            {phase !== "idle" && phase !== "submitting" && phase !== "done" && (
+              <div className="mt-6 border-t border-slate-200 pt-5 text-sm">
+                <h3 className="mb-3 text-base font-semibold text-slate-900">Location details</h3>
+                {(step === "injury" || step === "confirm") && (
+                  <label className="mb-4 block">
+                    <span className="font-semibold text-slate-800">Check or correct the reported place</span>
+                    <input
+                      value={place}
+                      maxLength={2000}
+                      onChange={(event) => {
+                        placeRef.current = event.target.value;
+                        setPlace(event.target.value);
+                      }}
+                      className="mt-1 block w-full rounded-md border-2 border-slate-400 px-3 py-2"
+                    />
+                  </label>
+                )}
+                <p className="mb-2 text-slate-700">Attach your current location or choose the problem location on the map.</p>
+                {locationStatus === "attached" || locationStatus === "loading" ? (
+                  <button type="button" onClick={clearLocation} className="font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
+                    {locationStatus === "attached" ? "Remove attached location" : "Cancel location lookup"}
+                  </button>
+                ) : (
+                  <div className="flex flex-wrap gap-4">
+                    <button type="button" onClick={attachLocation} className="inline-flex items-center gap-1.5 font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
+                      <PinIcon /> Use my current location
+                    </button>
+                    <button type="button" onClick={() => setShowPicker((visible) => !visible)} className="font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
+                      {showPicker ? "Close map picker" : "Choose on map"}
+                    </button>
+                  </div>
+                )}
+                <p role="status" className="mt-2 text-slate-700">
+                  {locationStatus === "attached" && (positionRef.current?.location_source === "map_pin" ? "Map location attached." : "Device location attached.")}
+                  {locationStatus === "loading" && "Finding your location. You can submit without it."}
+                  {locationStatus === "unavailable" && "Location unavailable. You can still file with the spoken place."}
+                </p>
+                {showPicker && <div className="mt-4">
+                  <p className="mb-2 text-slate-700">Select a point on the map. The map pin is approximate; confirm the spoken address too.</p>
+                  <TicketMap tickets={[]} compact wardsUrl={`${API_URL}/wards`} onPick={choosePin} selectedPoint={selectedPin} />
+                </div>}
+              </div>
+            )}
           </div>
-        )}
-      </section>
-      <p className="mt-5 text-xs leading-relaxed text-slate-500">Speech is recorded in short turns and transcribed by Saaras when configured, with local faster-whisper as the no-key fallback. Browser speech is used only as a fallback for agent playback. The ticket is created only after confirmation.</p>
+        </section>
+
+        <aside className="space-y-5 text-sm">
+          <section className="rounded-md border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-3 text-base font-semibold text-navy-950">Problems you can report</h2>
+            <ul className="space-y-2">
+              {Object.entries(categoryLabels).map(([category, label]) => (
+                <li key={category} className="flex items-center gap-2.5 text-slate-800">
+                  <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: categoryColors[category] }} />
+                  {label}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section className="rounded-md border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-3 text-base font-semibold text-navy-950">How it works</h2>
+            <ol className="space-y-3">
+              {[
+                "Describe the problem in your own words.",
+                "Say where it is, with an area or a nearby landmark.",
+                "Tell us whether anyone has been hurt.",
+                "Hear your complaint read back, confirm it, and get a ticket number.",
+              ].map((text, index) => (
+                <li key={text} className="flex gap-3 text-slate-800">
+                  <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-navy-800 text-xs font-bold text-white">{index + 1}</span>
+                  <span>{text}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+          <section className="rounded-md border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-2 text-base font-semibold text-navy-950">Your privacy</h2>
+            <p className="leading-relaxed text-slate-700">
+              Your voice is recorded only while you answer each question, and is sent to the speech service to be
+              turned into text. Your complaint is filed only after you confirm it.
+            </p>
+          </section>
+        </aside>
+      </div>
     </main>
+  );
+}
+
+function MicIcon({ className = "h-5 w-5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7" />
+    </svg>
+  );
+}
+
+function PinIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
+      <circle cx="12" cy="9.5" r="2.5" />
+    </svg>
   );
 }

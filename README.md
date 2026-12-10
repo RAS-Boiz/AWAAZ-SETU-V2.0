@@ -1,183 +1,210 @@
-# Awaaz Setu
+<p align="center">
+  <img src="docs/images/teaser.jpg" alt="Awaaz Setu: a citizen speaks a complaint about a burst water pipe in Hindi into their phone's microphone, and the complaint appears as a ticket on the officer dashboard map" width="100%">
+</p>
 
-Voice-first civic grievance platform. This repository is the **week-1 walking skeleton**: every
-part of the system is connected end to end, with almost no logic yet.
+# Awaaz Setu · आवाज़ सेतु
 
-```
-phone call ─► Exotel ─GET /telephony/stream-url─► Core API (creates call session)
-Exotel ◄══ WebSocket audio ══► voice agent (plays greeting)
-call ends ─► voice agent POST /complaints (Idempotency-Key) ─► Core API
-Core API, ONE transaction: ticket + complaint + outbox row + idempotency key
-outbox relay ─► Redis Streams ─► workflow-starter ─► Temporal TicketLifecycle (ticket-<id>)
-dashboard polls GET /tickets every 3 s
-```
+**Report civic problems by voice, in your own language.**
 
-## Layout
+Awaaz Setu is a voice-first grievance service. A citizen calls a phone number or opens a web
+page and describes a problem such as a pothole, a water supply failure, uncollected garbage,
+a broken streetlight or a blocked drain. The agent asks what happened, where it is and whether
+anyone was hurt. It reads the complaint back, and files a ticket only after the citizen
+confirms. Officers see every ticket as it arrives, in a table and on a map.
 
-| Path | What |
+- **Eight languages on the web:** हिन्दी, English, తెలుగు, தமிழ், বাংলা, मराठी, ಕನ್ನಡ, മലയാളം. The page can detect
+  the language from the citizen's first answer.
+- **Phone calls** through Exotel or Vobiz, with a keypad confirmation (press 1 to register,
+  2 to cancel).
+- **Nothing is filed without confirmation.** An LLM can suggest wording, but the code keeps
+  the yes/no check before a ticket is created.
+- **Map locations** from the citizen's device, or approximate points for spoken Bengaluru areas.
+
+> **Status: early prototype.** Every part of the system is connected end to end, but most
+> modules are still simple: keyword categories, a fixed phone language, and no officer login.
+> See [Roadmap](#roadmap).
+
+## Screenshots
+
+| Citizen: report by voice | Citizen: on a phone |
 |---|---|
-| `contracts/` | Pydantic models + event envelope shared by every service (the glue) |
-| `services/core_api/` | FastAPI modular monolith: `complaints`, `telephony`, `tickets`; Alembic migrations; outbox relay |
-| `services/workers/` | Temporal worker + Redis Streams consumer (`workflow-starter`) |
-| `services/voice_agent/` | Exotel WebSocket protocol by hand, silence-based utterance buffering, DTMF-confirmed intake state machine (Pipecat + Sarvam arrive in week 2); fake Exotel client |
-| `services/speech_ai/` | Local speech-to-text service (faster-whisper) used by the voice agent |
-| `dashboard/` | Next.js 15: ticket list (`/`) and a browser voice-intake demo (`/citizen`) |
+| <img src="docs/images/citizen-report.png" alt="Citizen page after filing a Hindi complaint: completed steps, conversation, ticket number AS-1010 and its location on a map" width="560"> | <img src="docs/images/citizen-mobile.png" alt="Citizen page on a phone, listening for the location of the problem" width="260"> |
+
+| Officer: ticket table | Officer: map view |
+|---|---|
+| <img src="docs/images/officer-tickets.png" alt="Officer dashboard with summary tiles and a table of grievance tickets" width="420"> | <img src="docs/images/officer-map.jpg" alt="Officer dashboard map of Bengaluru with tickets coloured by category" width="420"> |
+
+<sub>The screenshots use sample complaints on a local stack.</sub>
+
+## How it works
+
+```
+ Citizen ── phone call ──► Exotel / Vobiz ──► Core API: GET /telephony/stream-url (Exotel)
+                                     │                 or /telephony/vobiz/answer (Vobiz)
+                                     └── WebSocket audio ──► voice agent ──► speech_ai (/transcribe)
+                                                               │ keypad 1 = confirm
+ Citizen ── web page /citizen ──► speech_ai (/transcribe, /dialogue, /speak)
+                │ spoken "yes" = confirm                       │
+                └──────────────► POST /complaints ◄────────────┘   (Idempotency-Key)
+
+ Core API, one transaction: ticket + complaint + outbox row + idempotency key
+ outbox relay ──► Redis Streams ──► workflow-starter ──► Temporal TicketLifecycle (ticket-<id>)
+                                                          └─ geocodes the spoken place
+ Officer dashboard (/) polls GET /tickets every 3 s
+```
+
+| Path | What it is |
+|---|---|
+| `contracts/` | Pydantic models, the event envelope and Bengaluru place names, shared by every service |
+| `services/core_api/` | FastAPI modular monolith (`complaints`, `telephony`, `tickets`), Alembic migrations, outbox relay |
+| `services/workers/` | Temporal worker and Redis Streams consumer (`workflow-starter`); ticket lifecycle and geocoding |
+| `services/voice_agent/` | Exotel and Vobiz WebSocket protocols, silence-based utterance buffering, keypad-confirmed intake, spoken prompts, fake callers |
+| `services/speech_ai/` | Speech API: transcription (Sarvam Saaras or local faster-whisper), dialogue suggestions and speech output (Sarvam) |
+| `dashboard/` | Next.js 15: officer dashboard (`/`), citizen voice reporting (`/citizen`), server-side speech proxy (`/api/shared-speech`) |
 | `infra/` | Postgres image (PostGIS + pgvector), staging Caddyfile, Terraform for the staging server |
-| `docs/` | Architecture notes (e.g. Layer 4 provider ports) |
+| `deploy/` | Single-server production overlay behind Caddy ([deploy/README.md](deploy/README.md)) |
+| `docs/` | Architecture notes, e.g. [Layer 4 provider ports](docs/architecture/layer-4-provider-ports.md) |
 
-## Run it locally
+## Quick start
 
-Needs Docker and [uv](https://docs.astral.sh/uv/) (`pip install uv`). Node is only needed if you
-work on the dashboard outside Docker.
+You need Docker and [uv](https://docs.astral.sh/uv/). Node 22 and pnpm are only needed to work
+on the dashboard outside Docker.
 
 ```bash
-uv sync --all-packages              # one virtualenv for all Python services
-docker compose up -d --build        # whole stack (add DASHBOARD_PORT=3001 if 3000 is taken)
+uv sync --all-packages           # one virtualenv for all Python services
+docker compose up -d --build     # whole stack; add DASHBOARD_PORT=3001 if 3000 is taken
 ```
 
-| URL | |
+| URL | What |
 |---|---|
+| http://localhost:3000/citizen | Report a problem by voice (use Chrome or Edge, and allow the microphone) |
+| http://localhost:3000 | Officer dashboard |
 | http://localhost:8000/docs | Core API (OpenAPI) |
-| http://localhost:3000 | Dashboard |
+| http://localhost:8200/docs | Speech API |
 | http://localhost:8233 | Temporal UI |
-| http://localhost:8200/docs | Local faster-whisper API |
 
-The `speech_ai` service provides `POST /transcribe` for audio uploads (multipart
-fields: `audio`, optional `language`). It uses faster-whisper `base` on CPU by
-default. The model downloads on first use into the persistent `whisper_models`
-Docker volume, so the first transcription needs internet access and takes
-longer. For a different speed/accuracy tradeoff, set `WHISPER_MODEL` (for example
-`tiny` or `small`) in your shell or in a `.env` file next to `docker-compose.yml`:
-`WHISPER_MODEL=small docker compose up -d speech_ai`. Setting it in `.env.local` has
-no effect, because Compose reads that file only into the containers. The Exotel voice agent
-buffers incoming 8 kHz PCM until silence, sends utterances to this service, and
-only files the transcript/category after a DTMF `1` confirmation (`2` cancels).
-Phone calls are transcribed in one fixed language, `SPEECH_LANGUAGE` (default `hi`).
-The category is a simple keyword match (`voice_agent/intake.py`).
-Callers hear a spoken welcome and a tone, then after each recognised utterance
-"press 1 to register, press 2 to cancel", then "registered" or "cancelled".
-The prompts are English (Indian voice) placeholders. Test a real Exotel or Vobiz
-audio stream before relying on its format or silence threshold.
+The first transcription downloads the faster-whisper model (`base` by default) into the
+`whisper_models` Docker volume, so it needs internet access and takes longer.
 
-### Optional Sarvam conversation AI
+### Settings files
 
-Add `SARVAM_API_KEY` to the ignored root `.env` file (copy `.env.example` first)
-and rebuild/restart Compose
-to enable Saaras v4 for browser speech turns, Sarvam-105B Conversations for
-schema-constrained turn suggestions, and Bulbul v4 Flash for spoken browser
-replies. Without a key, speech uses local faster-whisper, dialogue uses guided
-prompts, and playback uses browser speech. Saaras REST transcription runs once
-per utterance (not streaming partials) and is not yet connected to the Exotel
-stream. LLM output only suggests wording; the application retains the explicit
-confirmation gate before creating a ticket.
+- **`.env.local`** (committed, safe local values) is loaded *into the containers*.
+- **`.env`** (ignored; copy `.env.example`) is read *by Compose* for `${…}` substitution and build
+  arguments. Put secrets such as `SARVAM_API_KEY` here, never in `.env.local`.
 
-### Shared or deployed browser access
+For example, `WHISPER_MODEL=small` in `.env` changes the speech model. The same line in
+`.env.local` has no effect.
 
-The dashboard's Core API and speech-service URLs are public browser endpoints
-and are baked into the dashboard image during its build. For a shared or
-deployed environment, set `NEXT_PUBLIC_API_URL` and
-`NEXT_PUBLIC_SPEECH_AI_URL` to the HTTPS URLs reachable by users before building
-the dashboard. Set `SPEECH_CORS_ORIGINS` to a JSON array containing the exact
-dashboard origin, for example `["https://awaaz.example.in"]`. Put
-`SARVAM_API_KEY` in the speech service's server-side secret/environment settings;
-never add it to a `NEXT_PUBLIC_*` variable or frontend code. Rebuild the
-dashboard whenever its public service URLs change.
+## Reporting a problem
 
-### Temporary shared Sarvam service for developers
+### On the web
 
-The root `render.yaml` defines an `awaazsetu` Render Blueprint. From Render,
-create a Blueprint linked to `feature/AWAAZ-SETU-V2.0-layer-4` after the file is
-pushed. Enter `SARVAM_API_KEY` in Render when prompted. Render generates a
-separate `SPEECH_TEAM_TOKEN`. Share that token with teammates privately along
-with the deployed HTTPS URL from Render. Open `/healthz` on that URL to check
-that `sarvam_configured` is true.
+Open `/citizen`, choose a language or leave it on automatic detection, and press
+**Start speaking**. The page records one short turn at a time, stopping when you pause, and
+sends each turn to `speech_ai` for transcription. It asks for the problem, then the place,
+then whether anyone was hurt. It reads the complaint back and files it when you say yes or
+press **Confirm and register**. You can attach your device location before filing.
 
-Each teammate runs the following from their updated clone in PowerShell.
-Replace the example URL if Render assigns a different hostname.
+Without a Sarvam key, the page uses local faster-whisper for transcription, fixed prompts for
+the dialogue, and the browser's own voice for speech.
 
-```powershell
-$env:SHARED_SPEECH_URL = "https://awaazsetu.onrender.com/"
-$env:SPEECH_TEAM_TOKEN = Read-Host "Shared speech team token" -MaskInput
-$env:NEXT_PUBLIC_SPEECH_AI_URL = "/api/shared-speech"
-$env:DASHBOARD_BIND_HOST_PORT = "127.0.0.1:3000"
-docker compose up -d --build
-Remove-Item Env:SPEECH_TEAM_TOKEN
-```
+### By phone
 
-Use PowerShell 7 for `Read-Host -MaskInput`. Open
-`http://localhost:3000/citizen` and test with a sample complaint. The local
-dashboard forwards speech requests to Render using the team token. Each
-developer's Core API and tickets run locally. Enter the token again before
-recreating the dashboard container. The Free Render service can take about
-a minute to wake up after inactivity.
+Callers hear a spoken welcome and a tone. After each recognised utterance they hear
+"press 1 to register, press 2 to cancel", then "registered" or "cancelled". Calls are
+transcribed in one fixed language, `SPEECH_LANGUAGE` in `.env.local` (default `hi`). The
+category is a keyword match in `voice_agent/intake.py`.
 
-### Try approximate Bengaluru locations
-
-Start the full Compose stack so the outbox relay and Temporal worker are running.
-File a new complaint at `http://localhost:3000/citizen` and say a supported area
-such as “Indiranagar, Bengaluru”, “Koramangala”, or “HSR Layout” for the place.
-The citizen confirmation and the officer dashboard's Map view show the area's
-approximate point after the worker processes the ticket. Attached device
-coordinates take precedence. Unmatched places remain in the ticket table.
-Set `GEOCODER_PROVIDER=disabled` in the root
-`.env` to turn off the offline Bengaluru lookup.
-
-### Bengaluru ward identification
-
-Apply the Core API migrations before importing boundaries. Use a GeoJSON
-conversion of the verified [final GBA ward map](https://data.opencity.in/dataset/gba-wards-delimitation-2025)
-with properties `Corporation`, `ward_id`, `ward_name`, and `ward_name_kn`.
-Run this from the repo root against the intended PostgreSQL database:
+Try the protocol without a telephony account:
 
 ```bash
-uv run python -m core_api.ward_import path/to/wards.geojson \
-  --version gba-369-2025-12 --source-url https://data.opencity.in/dataset/gba-wards-delimitation-2025
-```
-
-The importer requires 369 distinct corporation and ward-number pairs with
-English and Kannada names. It stores the version and source and replaces the
-boundary set in one transaction. Only install a file checked against the
-applicable final notifications. The migration starts with an empty ward table.
-
-For a pilot, add `--pilot-ward East:47` to import only Bellanduru from that
-GeoJSON. Repeat the option to select more wards. A pilot import updates only
-the selected wards and preserves existing wards. Use the same boundary version
-as any installed wards. Points outside the loaded polygons stay in verification.
-
-Without a verified point match, the Core API can suggest wards from the
-reported place. The bundled names come from the 369-ward OpenCity layer
-distributed by [Bharatlas](https://bharatlas.com/api/v1/layers/wards_bengaluru_gba).
-Matching checks English and Kannada ward names and the known Bengaluru
-speech aliases. It can show multiple candidates and leaves unmatched names
-for review. Suggestions use only name metadata, so they work before any
-polygons are imported. They do not change a ticket's ward verification status
-or route it to an authority.
-
-In the citizen flow, attach device GPS or select and attach a map pin before
-confirming. The ticket shows its ward and corporation if a single polygon
-covers the location and its uncertainty is clear of the boundary. Spoken-only
-locations, GPS points without accuracy, and ambiguous points show **Ward
-verification needed**. The officer dashboard displays boundaries, identifies
-the ward on each ticket, and can filter tickets by jurisdiction. The ward
-lookup identifies geography only. Registration stays within Awaaz Setu.
-
-Make a fake call (no Exotel account needed):
-
-```bash
+# Exotel: create a call session, then stream a fake call to the voice agent
 URL=$(curl -s "localhost:8000/telephony/stream-url?CallSid=CA1" | python -c "import sys,json;print(json.load(sys.stdin)['url'])")
 uv run python -m voice_agent.fake_exotel "$URL"
-curl localhost:8000/tickets          # no ticket: fake call sends silence and no confirmation
+
+# Vobiz
+uv run python -m voice_agent.fake_vobiz "ws://localhost:8100/ws?session=s1&provider=vobiz"
 ```
 
-The fake caller checks the Exotel WebSocket handshake and greeting only. Ticket
-creation requires recognized speech followed by DTMF `1`; DTMF `2` cancels.
-`make fake-call` connects to the voice agent directly with a made-up session ID, so it
-skips `/telephony/stream-url` and creates no call session.
+The fake callers send silence and no keypad press, so they check the handshake and greeting
+only and create no ticket. `make fake-call` connects to the voice agent directly with a made-up
+session ID, skipping `/telephony/stream-url`.
 
-To try speech end to end without a phone, open http://localhost:3000/citizen in Chrome or
-Edge. It uses the browser's own speech recognition (Hindi, English, Tamil, Bengali,
-Marathi), asks follow-up questions, and posts the confirmed complaint to `POST /complaints`.
-It does not use the voice agent or `speech_ai`.
+### Locations on the map
+
+A device location attached on the web page is used as is. Otherwise the Temporal worker matches
+the spoken place against a small offline list of Bengaluru areas, such as Indiranagar,
+Koramangala, HSR Layout, Whitefield or Silk Board, and stores an approximate point. A
+landmark followed by its area also works, for example "bus stop near Koramangala". Unmatched
+places stay in the ticket table without a map point. Set `GEOCODER_PROVIDER=disabled` in `.env`
+to turn this off.
+
+## Configuration
+
+### Sarvam (optional)
+
+Add `SARVAM_API_KEY` to `.env` and restart Compose. The web page then uses Saaras v4 for
+transcription, Sarvam-105B Conversations to suggest the agent's wording, and Bulbul v4 Flash for
+the agent's voice. Saaras runs once per utterance, not as streaming partials, and is not yet
+connected to phone calls.
+
+### Shared speech service for teammates
+
+To use the team's Sarvam-backed speech service instead of running your own, point your local
+dashboard at it. The dashboard's server-side proxy (`/api/shared-speech`) adds the team token,
+so the token never reaches the browser.
+
+```bash
+export SHARED_SPEECH_URL=https://speech-staging.awaazsetu.in/
+read -rs -p "Shared speech team token: " SPEECH_TEAM_TOKEN && export SPEECH_TEAM_TOKEN
+export NEXT_PUBLIC_SPEECH_AI_URL=/api/shared-speech
+export DASHBOARD_BIND_HOST_PORT=127.0.0.1:3000
+docker compose up -d --build dashboard
+unset SPEECH_TEAM_TOKEN
+```
+
+In PowerShell 7, set the same variables with `$env:NAME = "…"` and read the token with
+`Read-Host -MaskInput`. Get the token privately from a teammate. Enter it again whenever you
+recreate the dashboard container. Check the service at `/healthz`, where `sarvam_configured`
+should be `true`.
+
+`render.yaml` defines an alternative free Render deployment of the same service. A cold Render
+service takes about a minute to wake up.
+
+### Dashboard build settings
+
+`NEXT_PUBLIC_*` values are compiled into the dashboard when it is built, so rebuild it after
+changing them.
+
+| Variable | Purpose |
+|---|---|
+| `NEXT_PUBLIC_API_URL` | Core API URL as the browser reaches it |
+| `NEXT_PUBLIC_SPEECH_AI_URL` | Speech API URL, or `/api/shared-speech` for the proxy |
+| `NEXT_PUBLIC_HELPLINE_NUMBER` | Optional. Shows a tap-to-call "Call to report" number in the site header |
+| `NEXT_PUBLIC_MAP_TILE_URL`, `NEXT_PUBLIC_MAP_TILE_ATTRIBUTION` | Optional. Replaces the default OpenStreetMap tiles |
+
+For a shared environment, also set `SPEECH_CORS_ORIGINS` to a JSON array with the exact dashboard
+origin, for example `["https://awaaz.example.in"]`. Keep `SARVAM_API_KEY` server-side only.
+
+## Connecting a real phone number
+
+1. Expose the Core API and the voice agent over HTTPS, for example `ngrok http 8000` and
+   `ngrok http 8100`.
+2. Set `VOICE_WSS_BASE=wss://<voice-tunnel>/ws` in `.env.local`, then `docker compose up -d core_api`.
+3. Configure the provider:
+   - **Exotel:** a Voicebot applet with dynamic URL `https://<api-tunnel>/telephony/stream-url`,
+     then a Passthru applet with `https://<api-tunnel>/telephony/status`.
+   - **Vobiz:** set the application's answer URL to `https://<api-tunnel>/telephony/vobiz/answer`
+     and its hangup URL to `https://<api-tunnel>/telephony/status`.
+4. Call the number. On the first real call, check the Core API and voice agent logs for the
+   parameter names they record, and confirm the audio format (8 kHz, 16-bit mono PCM assumed)
+   and the silence threshold.
+
+The spoken prompts in `services/voice_agent/src/voice_agent/assets/` (`welcome`, `confirm`,
+`filed`, `cancelled`, plus the `greeting` tone) are 8 kHz 16-bit mono PCM placeholders in English.
+Re-record them with `powershell -File services/voice_agent/scripts/make_prompts.ps1`, or convert a
+recording:
+`ffmpeg -i confirm.mp3 -ar 8000 -ac 1 -f s16le services/voice_agent/src/voice_agent/assets/confirm.raw`
 
 ## Tests and checks
 
@@ -186,42 +213,34 @@ docker compose up -d --wait postgres redis
 uv run pytest -q                     # uses its own database (awaaz_test) and Redis DB 15
 uv run ruff check . && uv run ruff format --check .
 uv run mypy contracts/src services/core_api/src services/workers/src services/voice_agent/src
+
+cd dashboard && pnpm install && pnpm lint && pnpm typecheck && pnpm build
 ```
 
-`make test` and `make lint` wrap the same commands. `services/speech_ai` has no tests yet
-and is not type-checked by mypy.
+`make test` and `make lint` wrap the Python commands. CI
+([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs both the Python and dashboard checks
+on every pull request. `services/speech_ai` has no tests yet and is not type-checked.
 
-## Connecting a real Exotel number
+## Deployment
 
-1. `ngrok http 8000` (Core API) and `ngrok http 8100` (voice agent).
-2. Set `VOICE_WSS_BASE=wss://<voice-tunnel>/ws` in `.env.local`, then `docker compose up -d core_api`.
-3. Exotel flow: **Voicebot applet** (dynamic URL `https://<api-tunnel>/telephony/stream-url`) →
-   **Passthru applet** (`https://<api-tunnel>/telephony/status`).
-4. Call the number. On the first real call, check the voice-agent logs for the `start` message keys
-   and confirm the audio format (8 kHz, 16-bit mono PCM assumed).
+- **Staging.** `infra/terraform/staging` creates one EC2 instance in ap-south-1 with DNS records
+  for `api-staging`, `voice-staging`, `dash-staging` and `speech-staging`. `compose.staging.yml`
+  and `infra/staging/Caddyfile` run the stack behind HTTPS. The speech service is reachable only
+  with the team token. CI builds images to GHCR and deploys on every push to `main`, once the
+  `STAGING_HOST` and `API_HOST` repository variables and the `STAGING_SSH_KEY` secret are set.
+  Set `WHISPER_MODEL` in the server's `/opt/awaaz/.env` to change the speech model.
+- **Single server.** [deploy/README.md](deploy/README.md) runs the same stack behind Caddy with
+  automatic HTTPS.
 
-The spoken prompts in `services/voice_agent/src/voice_agent/assets/` (`welcome`, `confirm`,
-`filed`, `cancelled`; `greeting.raw` is the tone) are 8 kHz 16-bit mono PCM. Re-record them with
-`powershell -File services/voice_agent/scripts/make_prompts.ps1` (Windows voice), or replace one
-with a real recording:
-`ffmpeg -i confirm.mp3 -ar 8000 -ac 1 -f s16le services/voice_agent/src/voice_agent/assets/confirm.raw`
+Neither deployment has user authentication or rate limiting yet. Add them before opening the
+service to the public.
 
-## Staging
-
-`infra/terraform/staging` creates one EC2 instance in ap-south-1 with DNS records;
-`compose.staging.yml` + `infra/staging/Caddyfile` run the same stack behind HTTPS
-(`speech_ai` is internal only, with no public route). Set `WHISPER_MODEL` in the server's
-`/opt/awaaz/.env` to change the model; the first call after a deploy to a fresh volume
-waits for the model download. CI (`.github/workflows/ci.yml`) deploys on merge to `main`
-once the `STAGING_HOST` and `API_HOST` repository variables and the `STAGING_SSH_KEY`
-secret are set.
-
-## Where the next modules plug in
+## Roadmap
 
 | Week | Module | Starts from |
 |---|---|---|
-| 2 | M2 voice agent: Pipecat, Silero VAD, Sarvam STT/TTS | `voice_agent/app.py` `media` branch |
-| 3–4 | M4 understanding, M5 geo | new `core_api/modules/understanding`, `geo`; replaces the keyword `detect_category` in `voice_agent/intake.py` |
+| 2 | M2 voice agent: Pipecat, Silero VAD, Sarvam STT/TTS on calls | `voice_agent/app.py` `media` branch |
+| 3–4 | M4 understanding, M5 geo | new `core_api/modules/understanding`, `geo`; replaces the keyword category in `voice_agent/intake.py` |
 | 5–6 | M6 grouping (PostGIS + pgvector, locks), M7 lifecycle signals and timers | `complaints/api.py`, `workflows/ticket_lifecycle.py` |
-| 5 | M9 live dashboard (WebSocket fan-out, map) | `dashboard/app/page.tsx` polling |
-| 7–8 | M1 missed calls, M3 WhatsApp, M8 notifications | `telephony/api.py`, new consumers/activities |
+| 5 | M9 live dashboard (WebSocket fan-out) | `dashboard/app/page.tsx` polling |
+| 7–8 | M1 missed calls, M3 WhatsApp, M8 notifications | `telephony/api.py`, new consumers and activities |
