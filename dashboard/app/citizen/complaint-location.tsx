@@ -6,7 +6,7 @@ import type { TicketLocation } from "../ticket-map";
 
 const TicketMap = dynamic(() => import("../ticket-map"), {
   ssr: false,
-  loading: () => <p role="status">Loading map…</p>,
+  loading: () => <p role="status" className="text-sm text-slate-600">Loading map…</p>,
 });
 
 export default function ComplaintLocation({
@@ -52,8 +52,8 @@ export default function ComplaintLocation({
   }, [apiUrl, ticketId]);
 
   return (
-    <section className="mt-6 border-t border-slate-200 pt-4" aria-label="Reported location">
-      <h2 className="mb-2 font-semibold text-slate-800">Reported location</h2>
+    <section className="mt-6 border-t border-slate-200 pt-5" aria-label="Reported location">
+      <h3 className="mb-2 font-semibold text-slate-900">Reported location</h3>
       {ticket ? (
         <>
           <p className="mb-3 text-sm text-slate-600">
