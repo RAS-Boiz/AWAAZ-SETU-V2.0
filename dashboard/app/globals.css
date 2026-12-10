@@ -1,5 +1,44 @@
 @import "tailwindcss";
 
+@theme {
+  /* Portal palette: deep navy for structure, saffron and green from the tricolour as accents. */
+  --color-navy-50: #eef3fa;
+  --color-navy-100: #d9e3f2;
+  --color-navy-200: #b3c6e3;
+  --color-navy-600: #2a5596;
+  --color-navy-700: #1e4380;
+  --color-navy-800: #15366a;
+  --color-navy-900: #0f2952;
+  --color-navy-950: #0a1c3a;
+  --color-saffron: #ff9933;
+  --color-saffron-700: #b45309;
+  --color-tricolour-green: #138808;
+
+  --font-sans: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Tamil",
+    "Noto Sans Telugu", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+}
+
+html {
+  /* Set by the text-size control in the header; every Tailwind size is rem-based. */
+  font-size: var(--awaaz-text-scale, 100%);
+}
+
 body {
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* A thick, high-contrast focus ring, as on public-service portals, for keyboard users. */
+:focus-visible {
+  outline: 3px solid #f59e0b;
+  outline-offset: 2px;
+}
+
+.tricolour-strip {
+  background: linear-gradient(
+    to right,
+    var(--color-saffron) 0 33.33%,
+    #ffffff 33.33% 66.66%,
+    var(--color-tricolour-green) 66.66% 100%
+  );
 }
