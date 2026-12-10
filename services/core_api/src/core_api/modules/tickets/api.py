@@ -16,12 +16,15 @@ from awaaz_contracts.models import (
     TicketDetail,
     TicketLocationUpdate,
     TicketSummary,
+    WardStatus,
+    WardSummary,
 )
-from core_api.db.models import Complaint, Landmark, Ticket
+from core_api.db.models import BengaluruWard, Complaint, Landmark, Ticket
 from core_api.db.session import get_session
 from core_api.modules.auth.deps import current_citizen_phone, current_officer
 from core_api.modules.geo.service import add_alias, index
 from core_api.settings import settings
+from core_api.ward_suggestions import suggest_wards
 
 router = APIRouter(tags=["tickets"])
 Officer = [Depends(current_officer)]
@@ -40,40 +43,93 @@ def recording_path(session_id: str) -> Path:
 
 def _summary_query() -> Any:
     ticket_point = func.geometry(Ticket.location)
+    complaint_point = func.geometry(Complaint.location)
     first = (
         select(
             Complaint.location_text,
             Complaint.location_source,
-            func.ST_Y(func.geometry(Complaint.location)).label("c_lat"),
-            func.ST_X(func.geometry(Complaint.location)).label("c_lng"),
+            Complaint.location_accuracy_m.label("accuracy_m"),
+            complaint_point.label("point"),
+            func.ST_Y(complaint_point).label("c_lat"),
+            func.ST_X(complaint_point).label("c_lng"),
         )
         .where(Complaint.ticket_id == Ticket.id)
         .order_by(Complaint.created_at, Complaint.id)
+        .correlate(Ticket)
+        .limit(1)
+        .lateral()
+    )
+    # The ward is identified only from a map pin or a GPS fix with a known accuracy, inside
+    # exactly one ward and clear of its edge by the accuracy (at least 15 m). Spoken places
+    # and geocoded neighbourhood centres stay "verification needed", with name suggestions.
+    ward = (
+        select(
+            BengaluruWard.corporation,
+            BengaluruWard.number,
+            BengaluruWard.name,
+            BengaluruWard.name_kn,
+            BengaluruWard.boundary_version,
+            func.count().over().label("matches"),
+            func.ST_Distance(
+                func.geography(func.ST_Boundary(BengaluruWard.boundary)),
+                func.geography(first.c.point),
+            ).label("clearance"),
+        )
+        .where(
+            (first.c.location_source == LocationSource.MAP_PIN)
+            | ((first.c.location_source == LocationSource.GPS) & first.c.accuracy_m.is_not(None)),
+            func.ST_Covers(BengaluruWard.boundary, first.c.point),
+        )
+        .correlate(first)
         .limit(1)
         .lateral()
     )
     return (
         select(
             Ticket,
-            first,
+            first.c.location_text,
+            first.c.location_source,
+            first.c.c_lat,
+            first.c.c_lng,
             func.ST_Y(ticket_point).label("t_lat"),
             func.ST_X(ticket_point).label("t_lng"),
-            Landmark.name,
+            Landmark.name.label("landmark_name"),
+            ward.c.corporation,
+            ward.c.number.label("ward_number"),
+            ward.c.name.label("ward_name"),
+            ward.c.name_kn.label("ward_name_kn"),
+            ward.c.boundary_version,
         )
         .select_from(Ticket)
         .outerjoin(first, true())
+        .outerjoin(
+            ward,
+            (ward.c.matches == 1)
+            & (ward.c.clearance > func.greatest(15, func.coalesce(first.c.accuracy_m, 0))),
+        )
         .outerjoin(Landmark, Landmark.id == Ticket.landmark_id)
-    )
+    ), ward
 
 
 def _summary(row: Any) -> dict[str, Any]:
-    t, place_text, source, c_lat, c_lng, t_lat, t_lng, landmark_name = row
-    if t_lat is not None:  # the ticket's own point: landmark, GPS or an officer's pin
-        lat, lng = t_lat, t_lng
-        src = LocationSource(source) if source == "gps" else LocationSource.GEOCODED
+    t, source = row.Ticket, row.location_source
+    if row.t_lat is not None:  # the ticket's own point: landmark, GPS, map pin or officer's pin
+        lat, lng = row.t_lat, row.t_lng
+        src = LocationSource(source) if source in ("gps", "map_pin") else LocationSource.GEOCODED
     else:  # fall back to the first complaint (e.g. a place name geocoded by the worker)
-        lat, lng = c_lat, c_lng
+        lat, lng = row.c_lat, row.c_lng
         src = LocationSource(source or LocationSource.NONE)
+    ward = (
+        WardSummary(
+            corporation=row.corporation,
+            number=row.ward_number,
+            name=row.ward_name,
+            name_kn=row.ward_name_kn,
+            boundary_version=row.boundary_version,
+        )
+        if row.corporation
+        else None
+    )
     return {
         "id": t.id,
         "number": f"AS-{t.number}",
@@ -81,7 +137,7 @@ def _summary(row: Any) -> dict[str, Any]:
         "status": t.status,
         "reporter_count": t.reporter_count,
         "created_at": t.created_at.isoformat(),
-        "place_text": place_text or landmark_name,
+        "place_text": row.location_text or row.landmark_name,
         "lat": lat,
         "lng": lng,
         "location_source": src if lat is not None else LocationSource.NONE,
@@ -92,8 +148,11 @@ def _summary(row: Any) -> dict[str, Any]:
         "needs_review": t.needs_review,
         "injury": t.injury,
         "emergency": t.emergency,
-        "landmark_name": landmark_name,
+        "landmark_name": row.landmark_name,
         "ward_id": t.ward_id,
+        "ward_status": WardStatus.IDENTIFIED if ward else WardStatus.VERIFICATION_NEEDED,
+        "ward": ward,
+        "suggested_wards": [] if ward else suggest_wards(row.location_text),
     }
 
 
@@ -104,12 +163,25 @@ async def list_tickets(
     ticket_id: UUID | None = None,
     sort: Literal["newest", "priority", "reporters"] = "newest",
     needs_review: bool | None = None,
+    corporation: str | None = None,
+    ward_number: int | None = Query(None, ge=1),
+    ward_status: WardStatus | None = None,
 ) -> list[TicketSummary]:
-    query = _summary_query()
+    if ward_number is not None and not corporation:
+        raise HTTPException(422, "A ward number requires its corporation")
+    query, ward = _summary_query()
     if ticket_id is not None:
         query = query.where(Ticket.id == ticket_id)
     if needs_review is not None:
         query = query.where(Ticket.needs_review.is_(needs_review))
+    if corporation:
+        query = query.where(ward.c.corporation == corporation)
+    if ward_number is not None:
+        query = query.where(ward.c.number == ward_number)
+    if ward_status == WardStatus.VERIFICATION_NEEDED:
+        query = query.where(ward.c.corporation.is_(None))
+    elif ward_status == WardStatus.IDENTIFIED:
+        query = query.where(ward.c.corporation.is_not(None))
     order = {
         "newest": (Ticket.created_at.desc(),),
         "priority": (_PRIORITY_RANK, Ticket.reporter_count.desc(), Ticket.created_at.desc()),
@@ -121,7 +193,7 @@ async def list_tickets(
 
 @router.get("/tickets/{ticket_id}", response_model=TicketDetail, dependencies=Officer)
 async def ticket_detail(ticket_id: UUID, db: AsyncSession = Depends(get_session)) -> TicketDetail:
-    row = (await db.execute(_summary_query().where(Ticket.id == ticket_id))).first()
+    row = (await db.execute(_summary_query()[0].where(Ticket.id == ticket_id))).first()
     if row is None:
         raise HTTPException(status_code=404, detail="ticket not found")
     complaints = (
@@ -179,7 +251,7 @@ async def set_location(
             lat, lng = body.lat, body.lng
         ticket.location = func.ST_GeogFromText(f"SRID=4326;POINT({lng} {lat})")
         ticket.needs_review = False
-    row = (await db.execute(_summary_query().where(Ticket.id == ticket_id))).one()
+    row = (await db.execute(_summary_query()[0].where(Ticket.id == ticket_id))).one()
     return TicketSummary(**_summary(row))
 
 
@@ -191,7 +263,7 @@ async def citizen_ticket(
 ) -> TicketSummary:
     """One ticket, for the verified citizen who reported it."""
     reported = exists().where(Complaint.ticket_id == Ticket.id, Complaint.caller_phone == phone)
-    row = (await db.execute(_summary_query().where(Ticket.id == ticket_id, reported))).first()
+    row = (await db.execute(_summary_query()[0].where(Ticket.id == ticket_id, reported))).first()
     if row is None:
         raise HTTPException(404, detail="Ticket not found")
     return TicketSummary(**_summary(row))

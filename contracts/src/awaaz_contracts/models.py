@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 class LocationSource(StrEnum):
     NONE = "none"
     GPS = "gps"
+    MAP_PIN = "map_pin"
     GEOCODED = "geocoded"
 
 
@@ -104,11 +105,19 @@ class CreateComplaint(BaseModel):
     place_text: str | None = Field(default=None, max_length=2000)
     lat: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
     lng: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    accuracy_m: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    location_source: LocationSource | None = None
 
     @model_validator(mode="after")
     def validate_coordinate_pair(self) -> Self:
         if (self.lat is None) != (self.lng is None):
             raise ValueError("lat and lng must be provided together")
+        if self.location_source not in {None, LocationSource.GPS, LocationSource.MAP_PIN}:
+            raise ValueError("Only device locations and map pins can be submitted")
+        if self.lat is None and (self.location_source is not None or self.accuracy_m is not None):
+            raise ValueError("Location metadata requires coordinates")
+        if self.location_source == LocationSource.MAP_PIN and self.accuracy_m is not None:
+            raise ValueError("Device accuracy only applies to GPS")
         return self
 
 
@@ -126,6 +135,22 @@ class ComplaintCreated(BaseModel):
 
 class StreamUrl(BaseModel):
     url: str
+
+
+class WardIdentity(BaseModel):
+    corporation: str
+    number: int
+    name: str
+    name_kn: str
+
+
+class WardSummary(WardIdentity):
+    boundary_version: str
+
+
+class WardStatus(StrEnum):
+    IDENTIFIED = "identified"
+    VERIFICATION_NEEDED = "verification_needed"
 
 
 class TicketSummary(BaseModel):
@@ -148,6 +173,9 @@ class TicketSummary(BaseModel):
     emergency: bool = False
     landmark_name: str | None = None
     ward_id: str | None = None
+    ward_status: WardStatus = WardStatus.VERIFICATION_NEEDED
+    ward: WardSummary | None = None
+    suggested_wards: list[WardIdentity] = Field(default_factory=list)
 
 
 class ReporterView(BaseModel):

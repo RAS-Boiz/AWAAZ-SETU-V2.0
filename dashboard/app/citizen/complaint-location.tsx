@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import type { TicketLocation } from "../ticket-map";
+import { wardStatusLabel } from "../ward-label";
 
 const TicketMap = dynamic(() => import("../ticket-map"), {
   ssr: false,
@@ -59,6 +60,7 @@ export default function ComplaintLocation({
       <h3 className="mb-2 font-semibold text-slate-900">Reported location</h3>
       {ticket ? (
         <>
+          <p className="mb-2 text-sm font-medium text-slate-800">{wardStatusLabel(ticket.ward, ticket.suggested_wards)}</p>
           <p className="mb-3 text-sm text-slate-600">
             {ticket.location_source === "geocoded" ? "Approximate area" : "Attached device location"}
             {ticket.place_text && ` · ${ticket.place_text}`}

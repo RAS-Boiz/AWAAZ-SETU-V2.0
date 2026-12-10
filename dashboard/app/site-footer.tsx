@@ -8,6 +8,8 @@ const languages = [
   { lang: "ta", label: "தமிழ்" },
   { lang: "bn", label: "বাংলা" },
   { lang: "mr", label: "मराठी" },
+  { lang: "kn", label: "ಕನ್ನಡ" },
+  { lang: "ml", label: "മലയാളം" },
 ];
 
 export default function SiteFooter() {

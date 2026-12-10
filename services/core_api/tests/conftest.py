@@ -93,7 +93,7 @@ async def sessionmaker() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
         await conn.execute(
             text(
                 "TRUNCATE ticket_reporters, complaints, tickets, outbox, idempotency_keys, "
-                "call_sessions, auth_sessions, phone_verifications, officers "
+                "call_sessions, auth_sessions, phone_verifications, officers, bengaluru_wards "
                 "RESTART IDENTITY CASCADE"
             )
         )

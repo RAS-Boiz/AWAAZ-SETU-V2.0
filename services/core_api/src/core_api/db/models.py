@@ -6,6 +6,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -25,6 +26,13 @@ class GeographyPoint(UserDefinedType[str]):
 
     def get_col_spec(self, **kw: Any) -> str:
         return "geography(Point, 4326)"
+
+
+class WardBoundary(UserDefinedType[str]):
+    cache_ok = True
+
+    def get_col_spec(self, **kw: Any) -> str:
+        return "geometry(MultiPolygon, 4326)"
 
 
 class Base(DeclarativeBase):
@@ -88,6 +96,7 @@ class Complaint(Base):
     location_text: Mapped[str | None] = mapped_column(Text)
     location: Mapped[str | None] = mapped_column(GeographyPoint())
     location_source: Mapped[str] = mapped_column(String, server_default="none")
+    location_accuracy_m: Mapped[float | None] = mapped_column(Float)
     lang: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     injury: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
@@ -132,6 +141,19 @@ class TicketReporter(Base):
         ForeignKey("complaints.id"), primary_key=True, unique=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BengaluruWard(Base):
+    __tablename__ = "bengaluru_wards"
+    __table_args__ = (Index("ix_bengaluru_wards_boundary", "boundary", postgresql_using="gist"),)
+
+    corporation: Mapped[str] = mapped_column(Text, primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    name_kn: Mapped[str] = mapped_column(Text)
+    boundary_version: Mapped[str] = mapped_column(Text)
+    source_url: Mapped[str] = mapped_column(Text)
+    boundary: Mapped[str] = mapped_column(WardBoundary())
 
 
 class Outbox(Base):

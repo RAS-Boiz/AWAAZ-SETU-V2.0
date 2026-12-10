@@ -1,8 +1,12 @@
 "use client";
 
 import ComplaintLocation from "./complaint-location";
+import dynamic from "next/dynamic";
 import { categoryColors, categoryLabels } from "../categories";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createTurnRecorderTiming } from "./recording";
+
+const TicketMap = dynamic(() => import("../ticket-map"), { ssr: false });
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const SPEECH_AI_URL = process.env.NEXT_PUBLIC_SPEECH_AI_URL ?? "http://localhost:8200";
@@ -16,6 +20,8 @@ const languages = [
   { code: "ta-IN", verify: "உங்கள் புகார் தயாராக உள்ளது. அதைப் பதிவு செய்ய, கீழே உங்கள் கைபேசி எண்ணை உள்ளிடுங்கள். உங்களுக்கு ஒரு சரிபார்ப்புக் குறியீட்டை அனுப்புவோம்.", label: "தமிழ்", hello: "வணக்கம். உங்கள் பிரச்சனையைச் சொல்லுங்கள்.", place: "இந்த பிரச்சனை எங்கே உள்ளது? அருகிலுள்ள இடத்தைச் சொல்லுங்கள்.", injury: "இந்த பிரச்சனையால் யாருக்காவது காயம் ஏற்பட்டதா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.", confirm: "உங்கள் புகாரை மீண்டும் சொல்கிறேன். இது சரியா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.", correction: "சரி. பிரச்சனையை மீண்டும் சொல்லுங்கள்.", registered: (id: string) => `உங்கள் புகார் பதிவு செய்யப்பட்டது. டிக்கெட் எண் ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `உங்கள் புகார்: ${issue}. இடம்: ${place}. காயம் குறித்த தகவல்: ${injury === "yes" ? "ஆம்" : injury === "no" ? "இல்லை" : injury}. டிக்கெட் எண் ${id}.` },
   { code: "bn-IN", verify: "আপনার অভিযোগ তৈরি। এটি নথিভুক্ত করতে নিচে আপনার মোবাইল নম্বর লিখুন। আমরা আপনাকে একটি যাচাইকরণ কোড পাঠাব।", label: "বাংলা", hello: "নমস্কার। আপনার সমস্যাটি বলুন।", place: "সমস্যাটি কোথায়? কাছের কোনো পরিচিত জায়গার নাম বলুন।", injury: "এই সমস্যায় কেউ কি আহত হয়েছেন? হ্যাঁ বা না বলুন।", confirm: "আপনার অভিযোগটি আবার বলছি। এটি কি ঠিক? হ্যাঁ বা না বলুন।", correction: "ঠিক আছে। সমস্যাটি আবার বলুন।", registered: (id: string) => `আপনার অভিযোগ নথিভুক্ত হয়েছে। টিকিট নম্বর ${id}।`, readback: (issue: string, place: string, injury: string, id: string) => `আপনার অভিযোগ: ${issue}। স্থান: ${place}। আঘাতের তথ্য: ${injury === "yes" ? "হ্যাঁ" : injury === "no" ? "না" : injury}। টিকিট নম্বর ${id}।` },
   { code: "mr-IN", verify: "तुमची तक्रार तयार आहे. ती नोंदवण्यासाठी खाली तुमचा मोबाईल नंबर टाका. आम्ही तुम्हाला पडताळणी कोड पाठवू.", label: "मराठी", hello: "नमस्कार. तुमची समस्या सांगा.", place: "ही समस्या कुठे आहे? जवळची ओळखीची जागा सांगा.", injury: "या समस्येमुळे कोणाला दुखापत झाली आहे का? हो किंवा नाही सांगा.", confirm: "तुमची तक्रार पुन्हा सांगतो. हे बरोबर आहे का? हो किंवा नाही सांगा.", correction: "ठीक आहे. समस्या पुन्हा सांगा.", registered: (id: string) => `तुमची तक्रार नोंदवली आहे. तिकीट क्रमांक ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `तुमची तक्रार: ${issue}. ठिकाण: ${place}. दुखापतीची माहिती: ${injury === "yes" ? "हो" : injury === "no" ? "नाही" : injury}. तिकीट क्रमांक ${id}.` },
+  { code: "kn-IN", verify: "ನಿಮ್ಮ ದೂರು ಸಿದ್ಧವಾಗಿದೆ. ಅದನ್ನು ದಾಖಲಿಸಲು ಕೆಳಗೆ ನಿಮ್ಮ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಯನ್ನು ನಮೂದಿಸಿ. ನಾವು ನಿಮಗೆ ಪರಿಶೀಲನಾ ಕೋಡ್ ಕಳುಹಿಸುತ್ತೇವೆ.", label: "ಕನ್ನಡ", hello: "ನಮಸ್ಕಾರ. ನಿಮ್ಮ ಸಮಸ್ಯೆಯನ್ನು ವಿವರಿಸಿ.", place: "ಈ ಸಮಸ್ಯೆ ಎಲ್ಲಿದೆ? ಹತ್ತಿರದ ಗುರುತಿನ ಸ್ಥಳವನ್ನು ತಿಳಿಸಿ.", injury: "ಈ ಸಮಸ್ಯೆಯಿಂದ ಯಾರಿಗಾದರೂ ಗಾಯವಾಗಿದೆಯೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಎಂದು ಹೇಳಿ.", confirm: "ನಿಮ್ಮ ದೂರನ್ನು ಮತ್ತೆ ಹೇಳುತ್ತಿದ್ದೇನೆ. ಇದು ಸರಿಯಾಗಿದೆಯೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಎಂದು ಹೇಳಿ.", correction: "ಸರಿ. ಸಮಸ್ಯೆಯನ್ನು ಮತ್ತೊಮ್ಮೆ ವಿವರಿಸಿ.", registered: (id: string) => `ನಿಮ್ಮ ದೂರು ದಾಖಲಾಗಿದೆ. ಟಿಕೆಟ್ ಸಂಖ್ಯೆ ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `ನಿಮ್ಮ ದೂರು: ${issue}. ಸ್ಥಳ: ${place}. ಗಾಯದ ಮಾಹಿತಿ: ${injury === "yes" ? "ಹೌದು" : injury === "no" ? "ಇಲ್ಲ" : injury}. ಟಿಕೆಟ್ ಸಂಖ್ಯೆ ${id}.` },
+  { code: "ml-IN", verify: "നിങ്ങളുടെ പരാതി തയ്യാറാണ്. അത് രജിസ്റ്റർ ചെയ്യാൻ താഴെ നിങ്ങളുടെ മൊബൈൽ നമ്പർ നൽകുക. ഞങ്ങൾ നിങ്ങൾക്ക് ഒരു സ്ഥിരീകരണ കോഡ് അയയ്ക്കും.", label: "മലയാളം", hello: "നമസ്കാരം. നിങ്ങളുടെ പ്രശ്നം വിശദീകരിക്കൂ.", place: "ഈ പ്രശ്നം എവിടെയാണ്? അടുത്തുള്ള ഒരു അടയാളസ്ഥലം പറയൂ.", injury: "ഈ പ്രശ്നം കാരണം ആർക്കെങ്കിലും പരിക്കേറ്റോ? അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയൂ.", confirm: "നിങ്ങളുടെ പരാതി വീണ്ടും പറയാം. ഇത് ശരിയാണോ? അതെ അല്ലെങ്കിൽ ഇല്ല എന്ന് പറയൂ.", correction: "ശരി. പ്രശ്നം വീണ്ടും വിശദീകരിക്കൂ.", registered: (id: string) => `നിങ്ങളുടെ പരാതി രജിസ്റ്റർ ചെയ്തു. ടിക്കറ്റ് നമ്പർ ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `നിങ്ങളുടെ പരാതി: ${issue}. സ്ഥലം: ${place}. പരിക്കിന്റെ വിവരം: ${injury === "yes" ? "അതെ" : injury === "no" ? "ഇല്ല" : injury}. ടിക്കറ്റ് നമ്പർ ${id}.` },
 ];
 type Language = (typeof languages)[number];
 type Category = "pothole" | "water" | "garbage" | "streetlight" | "drain" | "other";
@@ -27,11 +33,11 @@ type ChatLine = { role: "agent" | "citizen"; text: string };
 function detectCategory(text: string): Category {
   const value = text.toLocaleLowerCase();
   const rules: [Category, string[]][] = [
-    ["pothole", ["pothole", "road", "गड्ढा", "सड़क", "குழி", "சாலை", "রাস্তা", "গর্ত", "గుంత", "రోడ్డు"]],
-    ["water", ["water", "tap", "पानी", "नल", "தண்ணீர்", "குடிநீர்", "পানি", "জল", "నీరు", "తాగునీరు", "కుళాయి"]],
-    ["garbage", ["garbage", "trash", "कचरा", "குப்பை", "আবর্জনা", "ময়লা", "చెత్త"]],
-    ["streetlight", ["streetlight", "street light", "light", "बत्ती", "விளக்கு", "বাতি", "వీధి దీపం"]],
-    ["drain", ["drain", "sewage", "नाली", "கழிவுநீர்", "নর্দমা", "మురుగు", "కాలువ"]],
+    ["pothole", ["pothole", "road", "गड्ढा", "सड़क", "குழி", "சாலை", "রাস্তা", "গর্ত", "గుంత", "రోడ్డు", "ಗುಂಡಿ", "ರಸ್ತೆ", "കുഴി", "റോഡ്"]],
+    ["water", ["water", "tap", "pipe", "leak", "supply", "पानी", "नल", "தண்ணீர்", "குடிநீர்", "பைப்", "পানি", "জল", "నీరు", "తాగునీరు", "కుళాయి", "నళం", "ನೀರು", "ಕುಡಿಯುವ ನೀರು", "ಪೈಪ್", "ವಾಟರ್", "വെള്ളം", "കുടിവെള്ളം", "പൈപ്പ്", "ടാപ്പ്"]],
+    ["garbage", ["garbage", "trash", "कचरा", "குப்பை", "আবর্জনা", "ময়লা", "చెత్త", "ಕಸ", "ತ್ಯಾಜ್ಯ", "മാലിന്യം", "ചവറ്"]],
+    ["streetlight", ["streetlight", "street light", "light", "बत्ती", "விளக்கு", "বাতি", "వీధి దీపం", "ಬೀದಿ ದೀಪ", "തെരുവ് വിളക്ക്"]],
+    ["drain", ["drain", "sewage", "नाली", "கழிவுநீர்", "নর্দমা", "మురుగు", "కాలువ", "ಚರಂಡಿ", "ಒಳಚರಂಡಿ", "ഓട", "അഴുക്കുചാൽ"]],
   ];
   return rules.find(([, words]) => words.some((word) => value.includes(word)))?.[0] ?? "other";
 }
@@ -42,14 +48,35 @@ function normalizeAnswer(text: string): string {
 
 function isYes(text: string): boolean {
   const value = normalizeAnswer(text);
-  return /(?:^|\s)(?:yes|yeah|yep|correct|right|haan|han|ha|ji)(?:$|\s)/i.test(value)
-    || ["होय", "हो", "बरोबर", "हां", "हाँ", "जी", "ठीक है", "হ্যাঁ", "হ্যা", "ঠিক আছে", "ஆம்", "ஆமாம்", "ஆமா", "சரி", "అవును", "అవునండి", "సరే"].some((word) => value.includes(word));
+  if (/\b(?:not|no|never|wrong|incorrect|nahin|nahi)\b/.test(value)
+    || ["नहीं", "नही", "नाही", "गलत", "இல்லை", "இல்ல", "வேண்டாம்", "தவறு", "না", "নয়", "ভুল", "కాదు", "కాదండి", "లేదు", "వద్దు", "తప్పు", "ಇಲ್ಲ", "ಅಲ್ಲ", "ತಪ್ಪು", "ഇല്ല", "അല്ല", "തെറ്റ്"].some((word) => value.includes(word))) return false;
+  const affirmative = ["yes", "yeah", "yep", "haan", "han", "ha", "ji", "होय", "हो", "बरोबर", "हां", "हाँ", "जी", "ঠিক আছে", "হ্যাঁ", "হ্যা", "ஆம்", "ஆமாம்", "ஆமா", "சரி", "అవును", "అవునండి", "సరే", "ಹೌದು", "ಸರಿ", "അതെ", "ശരി"];
+  if (affirmative.some((word) => value === word || value.startsWith(`${word} `))) return true;
+  return ["correct", "right", "that is correct", "that is right", "it is correct", "it is right", "that's correct", "that's right", "this is correct", "ಬರೋಬ್ಬರಿ", "ശരിയാണ്"].includes(value);
 }
 
 function isNo(text: string): boolean {
   const value = normalizeAnswer(text);
-  return /(?:^|\s)(?:no|nope|wrong|incorrect|nahin|nahi)(?:$|\s)/i.test(value)
-    || ["नहीं", "नही", "नाही", "இல்லை", "இல்ல", "வேண்டாம்", "না", "নয়", "కాదు", "కాదండి", "లేదు", "వద్దు"].some((word) => value.includes(word));
+  if (/^(?:no\s+)?(?:.*\s)?(?:not correct|incorrect|wrong|not right|not true|not really)$/.test(value)) return true;
+  const negative = ["no", "nope", "wrong", "that's wrong", "that is wrong", "this is wrong", "it's wrong", "it is wrong", "incorrect", "not correct", "it is not correct", "it's not correct", "that is not correct", "that's not correct", "not right", "not true", "nahin", "nahi", "नहीं", "नही", "नाही", "गलत", "இல்லை", "இல்ல", "வேண்டாம்", "தவறு", "না", "নয়", "ভুল", "కాదు", "కాదండి", "లేదు", "వద్దు", "తప్పు", "ಇಲ್ಲ", "ಅಲ್ಲ", "ತಪ್ಪು", "ഇല്ല", "അല്ല", "തെറ്റ്"];
+  if (negative.includes(value)) return true;
+  return /^(?:no\s+)?(?:no one|nobody)(?:\s+(?:was|were|got))?\s+(?:injured|hurt)$/.test(value)
+    || ["no injury", "there was no injury", "ಯಾರಿಗೂ ಗಾಯವಾಗಿಲ್ಲ", "ആർക്കും പരിക്കില്ല"].includes(value);
+}
+
+function injuryAnswer(text: string): string | null {
+  const value = normalizeAnswer(text);
+  const numberWords: Record<string, string> = {
+    one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10",
+  };
+  const countMatch = value.match(/^(?:(?:yes|yeah|yep|haan|han|ಹೌದು|അതെ)\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:people|persons?|individuals?|ಜನರು|ಜನರಿಗೆ|പേർ)(?:\s+(?:(?:were|was|got|are)\s+)?(?:injured|hurt|ಗಾಯಗೊಂಡರು|പരിക്കേറ്റു))?$/i);
+  if (countMatch) {
+    const count = numberWords[countMatch[1].toLowerCase()] ?? countMatch[1];
+    return `${count} ${count === "1" ? "person" : "people"} injured`;
+  }
+  if (isYes(value)) return "yes";
+  if (isNo(value)) return "no";
+  return null;
 }
 
 export default function CitizenCall() {
@@ -70,14 +97,30 @@ export default function CitizenCall() {
   const stepRef = useRef<Step>("issue");
   const issueRef = useRef("");
   const placeRef = useRef("");
-  const positionRef = useRef<{ lat: number; lng: number } | null>(null);
+  const positionRef = useRef<{
+    lat: number;
+    lng: number;
+    location_source: "gps" | "map_pin";
+    accuracy_m?: number;
+  } | null>(null);
   const locationRequest = useRef(0);
   const [locationStatus, setLocationStatus] = useState<"idle" | "loading" | "attached" | "unavailable">("idle");
+  const [showPicker, setShowPicker] = useState(false);
+  const [selectedPin, setSelectedPin] = useState<{ lat: number; lng: number } | null>(null);
+
+  const choosePin = useCallback((lat: number, lng: number) => {
+    const pin = { lat, lng: ((lng + 180) % 360 + 360) % 360 - 180 };
+    positionRef.current = { ...pin, location_source: "map_pin" };
+    setSelectedPin(pin);
+    setLocationStatus("attached");
+  }, []);
 
   const clearLocation = () => {
     locationRequest.current++;
     positionRef.current = null;
     setLocationStatus("idle");
+    setSelectedPin(null);
+    setShowPicker(false);
   };
 
   const attachLocation = () => {
@@ -86,11 +129,18 @@ export default function CitizenCall() {
       return;
     }
     const request = ++locationRequest.current;
+    setShowPicker(false);
+    setSelectedPin(null);
     setLocationStatus("loading");
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
         if (request !== locationRequest.current) return;
-        positionRef.current = { lat: coords.latitude, lng: coords.longitude };
+        positionRef.current = {
+          lat: coords.latitude,
+          lng: coords.longitude,
+          accuracy_m: coords.accuracy,
+          location_source: "gps",
+        };
         setLocationStatus("attached");
       },
       () => {
@@ -100,6 +150,7 @@ export default function CitizenCall() {
     );
   };
   const injuryRef = useRef("");
+  const categoryRef = useRef<Category>("other");
   const sessionRef = useRef("");
   const languageRef = useRef<Language>(languages[0]);
   const autoDetectRef = useRef(true);
@@ -128,6 +179,7 @@ export default function CitizenCall() {
     const timer = window.setTimeout(() => setNow(Date.now()), 1000);
     return () => window.clearTimeout(timer);
   }, [resendAt, now]);
+  const submittedRef = useRef(false);
 
   const speak = useCallback((text: string, after?: () => void) => {
     if (!text.trim()) { after?.(); return; }
@@ -162,12 +214,16 @@ export default function CitizenCall() {
         method: "POST", headers: { ...speechHeaders, "Content-Type": "application/json" },
         body: JSON.stringify({
           language: languageRef.current.code, step: nextStep, issue: issueRef.current,
-          location: placeRef.current, injury: injuryRef.current === "" ? null : injuryRef.current === "yes",
+          location: placeRef.current, injury: injuryRef.current === "" ? null : injuryRef.current !== "no",
           citizen_text: answer,
         }),
       });
       if (!response.ok) return null;
-      const data = (await response.json()) as { reply: string; confidence: number };
+      const data = (await response.json()) as { reply: string; confidence: number; category?: Category };
+      if (nextStep === "place" && data.confidence >= 0.68 && data.category
+        && ["pothole", "water", "garbage", "streetlight", "drain", "other"].includes(data.category)) {
+        categoryRef.current = data.category;
+      }
       return data.confidence >= 0.68 && data.reply.trim() ? data.reply : null;
     } catch { return null; }
   }, []);
@@ -184,6 +240,8 @@ export default function CitizenCall() {
   }, []);
 
   const fileComplaint = useCallback(async (auth: CitizenAuth) => {
+    if (submittedRef.current) return; // one filing per conversation, however often it's confirmed
+    submittedRef.current = true;
     locationRequest.current++;
     setLocationStatus((status) => status === "loading" ? "idle" : status);
     setPhase("submitting");
@@ -200,13 +258,14 @@ export default function CitizenCall() {
           session_id: sessionRef.current,
           caller_phone: "web", // the Core API files it under the verified number
           transcript,
-          category: detectCategory(issueRef.current),
+          category: detectCategory(issueRef.current) === "other" ? categoryRef.current : detectCategory(issueRef.current),
           lang: languageRef.current.code,
           place_text: placeRef.current.slice(0, 2000),
           ...positionRef.current,
         }),
       });
       if (response.status === 401) {
+        submittedRef.current = false;
         citizenAuth.current = null; setVerifiedPhone("");
         setVerifyStage("phone"); setCodeInput(""); setDevCode("");
         setVerifyError("Your verification has expired. Please verify your number again.");
@@ -223,6 +282,7 @@ export default function CitizenCall() {
       setLines((old) => [...old, { role: "agent", text: confirmation }]);
       speak(confirmation);
     } catch (error) {
+      submittedRef.current = false;
       const problem = `Could not register the complaint. ${error instanceof Error ? error.message : "Check that the Core API is running."}`;
       setPhase("error"); setMessage(problem);
       setLines((old) => [...old, { role: "agent", text: problem }]);
@@ -303,14 +363,20 @@ export default function CitizenCall() {
       placeRef.current = answer; setPlace(answer); stepRef.current = "injury"; setStep("injury");
       void aiReply("injury", answer).then((reply) => listenRef.current(reply ?? languageRef.current.injury));
     } else if (currentStep === "injury") {
-      injuryRef.current = isYes(answer) ? "yes" : isNo(answer) ? "no" : answer;
+      const capturedInjury = injuryAnswer(answer);
+      if (!capturedInjury) {
+        void aiReply("injury", answer).then((reply) => listenRef.current(reply ?? languageRef.current.injury));
+        return;
+      }
+      injuryRef.current = capturedInjury;
       setInjury(injuryRef.current); stepRef.current = "confirm"; setStep("confirm");
-      const summary = `I understood: ${issueRef.current}. Location: ${placeRef.current}. Injury reported: ${injuryRef.current}. Is this correct?`;
+      const summary = `${issueRef.current}. ${placeRef.current}. ${injuryRef.current}.`;
       void aiReply("confirm", answer).then((reply) => listenRef.current(reply ?? `${summary} ${languageRef.current.confirm}`));
     } else if (currentStep === "confirm") {
       if (isYes(answer)) void submitRef.current();
       else if (isNo(answer)) {
         issueRef.current = ""; placeRef.current = ""; injuryRef.current = "";
+        categoryRef.current = "other";
         setIssue(""); setPlace(""); setInjury(""); stepRef.current = "issue"; setStep("issue");
         void aiReply("issue", answer).then((reply) => listenRef.current(reply ?? languageRef.current.correction));
       } else {
@@ -331,9 +397,9 @@ export default function CitizenCall() {
         recorder.current = recorderInstance;
         const chunks: BlobPart[] = [];
         recorderInstance.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-        let hasSpeech = false;
-        let quietFrom = 0;
-        let startedAt = Date.now();
+        const timing = createTurnRecorderTiming(stepRef.current === "issue" || stepRef.current === "place");
+        let endReason: ReturnType<typeof timing.observe> = null;
+        let startedAt = 0;
         const context = new AudioContext();
         const analyser = context.createAnalyser();
         analyser.fftSize = 1024;
@@ -345,18 +411,19 @@ export default function CitizenCall() {
           let power = 0;
           for (const value of samples) { const centered = (value - 128) / 128; power += centered * centered; }
           const rms = Math.sqrt(power / samples.length);
-          if (rms > 0.035) { hasSpeech = true; quietFrom = 0; }
-          else if (hasSpeech) { if (!quietFrom) quietFrom = Date.now(); if (Date.now() - quietFrom > 1100) { recorderInstance.stop(); return; } }
-          if (Date.now() - startedAt > 15000) { recorderInstance.stop(); return; }
+          endReason = timing.observe(performance.now() - startedAt, rms);
+          if (endReason) { recorderInstance.stop(); return; }
           timer = window.setTimeout(watchSilence, 120);
         };
         recorderInstance.onstop = async () => {
+          window.clearTimeout(timer);
           window.clearTimeout(timer);
           stream.getTracks().forEach((track) => track.stop()); activeStream.current = null;
           await context.close();
           if (discardRecording.current) { discardRecording.current = false; return; }
           const blob = new Blob(chunks, { type: recorderInstance.mimeType || "audio/webm" });
-          if (!hasSpeech || blob.size < 1200) { setPhase("error"); setMessage("I didn’t hear speech. Tap Continue and try again, speaking closer to the microphone."); return; }
+          if (endReason === "time-limit") { setPhase("error"); setMessage("The recording reached its limit while you were speaking. Tap Continue and try again with a shorter answer."); return; }
+          if (endReason === "no-speech" || !blob.size) { setPhase("error"); setMessage("I didn’t hear speech. Tap Continue and try again, speaking closer to the microphone."); return; }
           setPhase("transcribing"); setMessage("I heard you. Transcribing your answer…");
           try {
             const form = new FormData();
@@ -388,7 +455,7 @@ export default function CitizenCall() {
           }
         };
         recorderInstance.start(250);
-        startedAt = Date.now();
+        startedAt = performance.now();
         watchSilence();
         stopRecording.current = () => { if (recorderInstance.state !== "inactive") recorderInstance.stop(); };
       } catch (error) {
@@ -404,8 +471,9 @@ export default function CitizenCall() {
   submitRef.current = submitComplaint;
 
   const begin = () => {
+    submittedRef.current = false;
     clearLocation();
-    issueRef.current = ""; placeRef.current = ""; injuryRef.current = "";
+    issueRef.current = ""; placeRef.current = ""; injuryRef.current = ""; categoryRef.current = "other";
     setIssue(""); setPlace(""); setInjury(""); setLines([]); setTicketNumber("");
     sessionRef.current = `web_${crypto.randomUUID()}`;
     stepRef.current = "issue"; setStep("issue");
@@ -620,21 +688,30 @@ export default function CitizenCall() {
                     />
                   </label>
                 )}
-                <p className="mb-2 text-slate-700">If you are at the place of the problem, you can attach your device location.</p>
+                <p className="mb-2 text-slate-700">Attach your current location or choose the problem location on the map.</p>
                 {locationStatus === "attached" || locationStatus === "loading" ? (
                   <button type="button" onClick={clearLocation} className="font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
                     {locationStatus === "attached" ? "Remove attached location" : "Cancel location lookup"}
                   </button>
                 ) : (
-                  <button type="button" onClick={attachLocation} className="inline-flex items-center gap-1.5 font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
-                    <PinIcon /> Use my current location
-                  </button>
+                  <div className="flex flex-wrap gap-4">
+                    <button type="button" onClick={attachLocation} className="inline-flex items-center gap-1.5 font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
+                      <PinIcon /> Use my current location
+                    </button>
+                    <button type="button" onClick={() => setShowPicker((visible) => !visible)} className="font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
+                      {showPicker ? "Close map picker" : "Choose on map"}
+                    </button>
+                  </div>
                 )}
                 <p role="status" className="mt-2 text-slate-700">
-                  {locationStatus === "attached" && "Device location attached."}
+                  {locationStatus === "attached" && (positionRef.current?.location_source === "map_pin" ? "Map location attached." : "Device location attached.")}
                   {locationStatus === "loading" && "Finding your location. You can submit without it."}
                   {locationStatus === "unavailable" && "Location unavailable. You can still file with the spoken place."}
                 </p>
+                {showPicker && <div className="mt-4">
+                  <p className="mb-2 text-slate-700">Select a point on the map. The map pin is approximate; confirm the spoken address too.</p>
+                  <TicketMap tickets={[]} compact wardsUrl={`${API_URL}/wards`} onPick={choosePin} selectedPoint={selectedPin} />
+                </div>}
               </div>
             )}
           </div>

@@ -4,6 +4,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
 import { categoryColors, categoryLabels } from "./categories";
+import { wardLabel, wardStatusLabel, type WardIdentity } from "./ward-label";
 
 export type TicketLocation = {
   id: string;
@@ -13,7 +14,9 @@ export type TicketLocation = {
   place_text?: string | null;
   lat?: number | null;
   lng?: number | null;
-  location_source?: "gps" | "geocoded" | "none";
+  location_source?: "gps" | "map_pin" | "geocoded" | "none";
+  ward?: WardIdentity | null;
+  suggested_wards?: WardIdentity[];
 };
 
 const tileUrl = process.env.NEXT_PUBLIC_MAP_TILE_URL
@@ -25,14 +28,21 @@ const bengaluru: L.LatLngTuple = [12.9716, 77.5946];
 export default function TicketMap({
   tickets,
   compact = false,
+  wardsUrl,
+  onPick,
+  selectedPoint,
 }: {
   tickets: TicketLocation[];
   compact?: boolean;
+  wardsUrl?: string;
+  onPick?: (lat: number, lng: number) => void;
+  selectedPoint?: { lat: number; lng: number } | null;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const markers = useRef<L.LayerGroup | null>(null);
   const previousPoints = useRef<string | null>(null);
+  const pinMarker = useRef<L.CircleMarker | null>(null);
   const located = tickets.filter((ticket) => ticket.lat != null && ticket.lng != null).length;
 
   useEffect(() => {
@@ -48,6 +58,46 @@ export default function TicketMap({
       markers.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance || !onPick) return;
+    const choose = (event: L.LeafletMouseEvent) => onPick(event.latlng.lat, event.latlng.lng);
+    instance.on("click", choose);
+    return () => { instance.off("click", choose); };
+  }, [onPick]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance || !wardsUrl) return;
+    const controller = new AbortController();
+    let boundaries: L.GeoJSON | undefined;
+    void fetch(wardsUrl, { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((geojson: Parameters<typeof L.geoJSON>[0]) => {
+        if (controller.signal.aborted || !geojson) return;
+        boundaries = L.geoJSON(geojson, {
+          style: { color: "#0f766e", weight: 1, fillOpacity: 0.06 },
+          onEachFeature: (feature, layer) => {
+            if (feature.properties) layer.bindTooltip(wardLabel(feature.properties));
+          },
+        }).addTo(instance);
+      })
+      .catch(() => undefined);
+    return () => { controller.abort(); boundaries?.remove(); };
+  }, [wardsUrl]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance) return;
+    pinMarker.current?.remove();
+    pinMarker.current = selectedPoint
+      ? L.circleMarker([selectedPoint.lat, selectedPoint.lng], {
+          radius: 9, color: "#fff", weight: 3, fillColor: "#0f766e", fillOpacity: 1,
+        }).addTo(instance)
+      : null;
+    return () => { pinMarker.current?.remove(); pinMarker.current = null; };
+  }, [selectedPoint]);
 
   useEffect(() => {
     const instance = map.current;
@@ -77,6 +127,7 @@ export default function TicketMap({
           ticket.status,
           ticket.place_text,
           ticket.location_source === "geocoded" ? "Approximate area" : null,
+          wardStatusLabel(ticket.ward, ticket.suggested_wards),
         ].filter(Boolean).join(" · ");
         entry.append(title, details);
         popup.append(entry);
