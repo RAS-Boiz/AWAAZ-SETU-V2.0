@@ -53,24 +53,51 @@ services:
     restart: unless-stopped
     build: { context: ., dockerfile: services/workers/Dockerfile }
     env_file: .env.local
+    environment:
+      GEOCODER_PROVIDER: ${GEOCODER_PROVIDER:-bengaluru}
     depends_on:
       temporal: { condition: service_started }
       redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
 
   voice_agent:
     restart: unless-stopped
     build: { context: ., dockerfile: services/voice_agent/Dockerfile }
     env_file: .env.local
+    environment:
+      SPEECH_AI_URL: http://speech_ai:8200
     ports: ["8100:8100"]
-    depends_on: [core_api]
+    depends_on: [core_api, speech_ai]
+
+  speech_ai:
+    restart: unless-stopped
+    build: { context: ., dockerfile: services/speech_ai/Dockerfile }
+    env_file: .env.local
+    environment:
+      MODEL_NAME: ${WHISPER_MODEL:-base}
+      MODEL_DEVICE: cpu
+      COMPUTE_TYPE: int8
+      MODEL_CACHE: /models
+      CORS_ORIGINS: ${SPEECH_CORS_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+    ports: ["8200:8200"]
+    volumes: [whisper_models:/models]
 
   dashboard:
     restart: unless-stopped
     build:
       context: dashboard
-      args: { NEXT_PUBLIC_API_URL: "http://localhost:8000" } # baked in at build time
-    ports: ["${DASHBOARD_PORT:-3000}:3000"]
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_SPEECH_AI_URL: ${NEXT_PUBLIC_SPEECH_AI_URL:-http://localhost:8200}
+        NEXT_PUBLIC_MAP_TILE_URL: ${NEXT_PUBLIC_MAP_TILE_URL:-}
+        NEXT_PUBLIC_MAP_TILE_ATTRIBUTION: ${NEXT_PUBLIC_MAP_TILE_ATTRIBUTION:-}
+    environment:
+      SHARED_SPEECH_URL: ${SHARED_SPEECH_URL:-}
+      SPEECH_TEAM_TOKEN: ${SPEECH_TEAM_TOKEN:-}
+    ports: ["${DASHBOARD_BIND_HOST_PORT:-${DASHBOARD_PORT:-3000}}:3000"]
     depends_on: [core_api]
 
 volumes:
   pgdata:
+  whisper_models:

@@ -50,3 +50,40 @@ async def test_list_tickets(client):
     assert r.status_code == 200
     [t] = r.json()
     assert t["category"] == "pothole" and t["status"] == "new"
+    assert (t["lat"], t["lng"], t["location_source"]) == (None, None, "none")
+
+
+async def test_complaint_location_round_trip(client):
+    for key, location in [
+        ("gps", {"place_text": "Cubbon Park", "lat": 12.9763, "lng": 77.5929}),
+        ("spoken", {"place_text": "Near City Market"}),
+    ]:
+        response = await client.post(
+            "/complaints", json=BODY | location, headers={"Idempotency-Key": key}
+        )
+        assert response.status_code == 200, response.text
+
+    response = await client.get("/tickets")
+    assert response.status_code == 200
+    tickets = {ticket["place_text"]: ticket for ticket in response.json()}
+    mapped = tickets["Cubbon Park"]
+    assert (mapped["lat"], mapped["lng"], mapped["location_source"]) == (12.9763, 77.5929, "gps")
+    spoken = tickets["Near City Market"]
+    assert (spoken["lat"], spoken["lng"], spoken["location_source"]) == (None, None, "none")
+
+
+async def test_rejects_incomplete_coordinates(client):
+    response = await client.post(
+        "/complaints", json=BODY | {"lat": 12.9763}, headers={"Idempotency-Key": "partial"}
+    )
+    assert response.status_code == 422
+
+
+async def test_ticket_filter_returns_only_the_registered_complaint(client):
+    first = await client.post("/complaints", json=BODY, headers={"Idempotency-Key": "first"})
+    await client.post("/complaints", json=BODY, headers={"Idempotency-Key": "second"})
+
+    ticket_id = first.json()["ticket_id"]
+    response = await client.get("/tickets", params={"ticket_id": ticket_id})
+    assert response.status_code == 200
+    assert [ticket["id"] for ticket in response.json()] == [ticket_id]

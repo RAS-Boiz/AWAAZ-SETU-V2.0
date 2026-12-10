@@ -27,6 +27,7 @@ awaaz-contracts = { workspace = true }
 core-api = { workspace = true }
 voice-agent = { workspace = true }
 workers = { workspace = true }
+speech-ai = { workspace = true }
 
 [tool.ruff]
 line-length = 100
@@ -55,6 +56,11 @@ exclude = ["migrations/", "dashboard/"]
 [[tool.mypy.overrides]]
 module = ["tests.*", "conftest"]
 disallow_untyped_defs = false
+
+# asyncpg ships no type information (no py.typed, no bundled stubs).
+[[tool.mypy.overrides]]
+module = ["asyncpg", "asyncpg.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

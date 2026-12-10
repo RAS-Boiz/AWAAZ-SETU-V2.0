@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: awaazsetu
+    runtime: docker
+    branch: feature/AWAAZ-SETU-V2.0-layer-4
+    plan: free
+    dockerfilePath: ./services/speech_ai/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8200"
+      - key: SPEECH_REQUIRE_TEAM_TOKEN
+        value: "true"
+      - key: SPEECH_TEAM_TOKEN
+        generateValue: true
+      - key: SARVAM_API_KEY
+        sync: false

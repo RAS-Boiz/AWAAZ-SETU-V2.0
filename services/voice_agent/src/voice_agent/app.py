@@ -1,26 +1,30 @@
-"""Week-1 voice agent: speaks the telephony providers' WebSocket protocols by hand.
+"""Voice agent: telephony media adapter and deterministic complaint-intake flow.
 
 Exotel (default) sends JSON messages: connected -> start (call details) -> many media
 (base64 audio) -> dtmf (keypad) -> stop. We reply with `media` messages carrying base64 audio.
 
 Vobiz (`?provider=vobiz`) sends start -> media -> dtmf with camelCase IDs (`streamId`,
 `callId`), has no stop event (the socket just closes), and expects `playAudio` replies.
-Both carry 8 kHz 16-bit mono PCM, so the same greeting plays on either.
+Both carry 8 kHz 16-bit mono PCM, so the same audio path serves either.
 
-No Pipecat or AI yet: play a pre-recorded greeting, then create one hard-coded complaint
-when the call ends. Week 2 replaces the `media` branch with VAD -> STT -> dialogue -> TTS.
+Audio is segmented on silence and sent to the speech_ai service. A ticket is created only
+after an explicit DTMF confirmation (1); 2 cancels the draft.
 """
 
 import base64
+import io
 import json
 import logging
+import struct
+import wave
 from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
-from awaaz_contracts.models import CallMode, Category, CreateComplaint, TelephonyProvider
+from awaaz_contracts.models import CallMode, CreateComplaint, TelephonyProvider
+from voice_agent.intake import Intake
 from voice_agent.settings import settings
 
 logging.basicConfig(
@@ -97,12 +101,12 @@ def idempotency_key(session: str) -> str:
     return f"{session}-final"
 
 
-async def create_complaint(session: str, caller: str | None) -> None:
+async def create_complaint(session: str, caller: str | None, intake: Intake) -> None:
     body = CreateComplaint(
         session_id=session,
         caller_phone=caller or "unknown",
-        category=Category.POTHOLE,  # week 1: hard-coded
-        transcript="(week 1 test call)",
+        category=intake.category,
+        transcript=intake.transcript,
     )
     async with httpx.AsyncClient(
         base_url=settings.core_api_url,
@@ -116,6 +120,35 @@ async def create_complaint(session: str, caller: str | None) -> None:
         )
         r.raise_for_status()
         log.info("complaint created: session=%s ticket=%s", session, r.json()["ticket_number"])
+
+
+def _pcm_rms(audio: bytes) -> float:
+    usable = len(audio) - len(audio) % 2
+    if usable == 0:
+        return 0.0
+    samples = struct.unpack(f"<{usable // 2}h", audio[:usable])
+    return float((sum(sample * sample for sample in samples) / len(samples)) ** 0.5)
+
+
+def _wav(audio: bytes) -> bytes:
+    result = io.BytesIO()
+    with wave.open(result, "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(8000)
+        output.writeframes(audio[: len(audio) - len(audio) % 2])
+    return result.getvalue()
+
+
+async def transcribe(audio: bytes) -> str:
+    async with httpx.AsyncClient(timeout=60) as client:
+        response = await client.post(
+            f"{settings.speech_ai_url}/transcribe",
+            files={"audio": ("utterance.wav", _wav(audio), "audio/wav")},
+            data={"language": settings.speech_language},
+        )
+        response.raise_for_status()
+        return str(response.json().get("text", "")).strip()
 
 
 @app.get("/healthz")
@@ -140,6 +173,10 @@ async def exotel_stream(
     call_sid: str | None = None
     caller: str | None = None
     started = False
+    intake = Intake()
+    utterance = bytearray()
+    quiet_ms = 0
+    submitted = False
     try:
         while True:
             msg: dict[str, Any] = json.loads(await ws.receive_text())
@@ -157,18 +194,59 @@ async def exotel_stream(
                 )
                 await play(ws, stream_sid, GREETING, prov)
             elif event == "media":
-                pass  # week 2: feed to VAD + speech-to-text
+                payload = (msg.get("media") or {}).get("payload")
+                if not payload:
+                    continue
+                try:
+                    chunk = base64.b64decode(payload, validate=True)
+                except ValueError:
+                    log.warning("invalid media payload: session=%s", session)
+                    continue
+                utterance.extend(chunk)
+                quiet_ms = quiet_ms + max(1, len(chunk) // 16) if _pcm_rms(chunk) < 450 else 0
+                if quiet_ms >= settings.utterance_silence_ms and len(utterance) >= 4000:
+                    try:
+                        text = await transcribe(bytes(utterance))
+                        if text:
+                            intake.add_transcript(text)
+                            log.info(
+                                "utterance transcribed: session=%s state=%s category=%s chars=%d",
+                                session,
+                                intake.state,
+                                intake.category.value,
+                                len(text),
+                            )
+                        else:
+                            log.info("no speech recognized: session=%s", session)
+                    except httpx.HTTPError:
+                        log.exception("speech service request failed: session=%s", session)
+                    utterance.clear()
+                    quiet_ms = 0
             elif event == "dtmf":
-                log.info("dtmf: session=%s dtmf=%s", session, msg.get("dtmf"))
+                digit = str((msg.get("dtmf") or {}).get("digit", ""))
+                if digit == "1" and intake.confirm(True):
+                    try:
+                        await create_complaint(session, caller, intake)
+                        submitted = True
+                    except Exception:
+                        log.exception("confirmed complaint submission failed: session=%s", session)
+                elif digit == "2":
+                    intake.confirm(False)
+                log.info("dtmf handled: session=%s digit=%s state=%s", session, digit, intake.state)
             elif event == "stop":
                 log.info("call stopped: session=%s call_sid=%s", session, call_sid)
+                if utterance and any(utterance):
+                    try:
+                        text = await transcribe(bytes(utterance))
+                        if text:
+                            intake.add_transcript(text)
+                    except httpx.HTTPError:
+                        log.exception("final speech transcription failed: session=%s", session)
                 break
     except WebSocketDisconnect:
         log.info("socket closed: session=%s", session)
     finally:
-        if started and mode == CallMode.INTAKE.value:
-            try:
-                await create_complaint(session, caller)
-            except Exception:
-                # Week 2+: persist the draft in Redis and retry / call back.
-                log.exception("failed to create complaint for session %s", session)
+        if started and mode == CallMode.INTAKE.value and not submitted:
+            log.info(
+                "call ended without a confirmed ticket: session=%s state=%s", session, intake.state
+            )
