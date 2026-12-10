@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from core_api.modules.complaints.api import router as complaints_router
 from core_api.modules.telephony.api import router as telephony_router
 from core_api.modules.tickets.api import router as tickets_router
+from core_api.modules.wards import router as wards_router
 from core_api.settings import settings
 
 logging.basicConfig(
@@ -22,6 +23,7 @@ app.add_middleware(
 app.include_router(complaints_router)
 app.include_router(telephony_router)
 app.include_router(tickets_router)
+app.include_router(wards_router)
 
 
 @app.get("/healthz")

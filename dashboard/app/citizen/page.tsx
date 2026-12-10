@@ -1,8 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import ComplaintLocation from "./complaint-location";
+import dynamic from "next/dynamic";
 import { useCallback, useRef, useState } from "react";
+import { confirmationAnswer, correctedPlace, injuryAnswer, injuryQuestionAnswer } from "./answers";
+import ComplaintLocation from "./complaint-location";
+
+const TicketMap = dynamic(() => import("../ticket-map"), { ssr: false });
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const SPEECH_AI_URL = process.env.NEXT_PUBLIC_SPEECH_AI_URL ?? "http://localhost:8200";
@@ -19,7 +23,7 @@ const languages = [
 ];
 type Language = (typeof languages)[number];
 type Category = "pothole" | "water" | "garbage" | "streetlight" | "drain" | "other";
-type Phase = "idle" | "listening" | "transcribing" | "submitting" | "done" | "error";
+type Phase = "idle" | "listening" | "transcribing" | "review" | "submitting" | "done" | "error";
 type Step = "issue" | "place" | "injury" | "confirm";
 type ChatLine = { role: "agent" | "citizen"; text: string };
 
@@ -35,21 +39,14 @@ function detectCategory(text: string): Category {
   return rules.find(([, words]) => words.some((word) => value.includes(word)))?.[0] ?? "other";
 }
 
-function normalizeAnswer(text: string): string {
-  return text.toLocaleLowerCase().normalize("NFC").replace(/[.,!?;:。？！、]/g, " ").replace(/\s+/g, " ").trim();
-}
-
-function isYes(text: string): boolean {
-  const value = normalizeAnswer(text);
-  return /(?:^|\s)(?:yes|yeah|yep|correct|right|haan|han|ha|ji)(?:$|\s)/i.test(value)
-    || ["होय", "हो", "बरोबर", "हां", "हाँ", "जी", "ठीक है", "হ্যাঁ", "হ্যা", "ঠিক আছে", "ஆம்", "ஆமாம்", "ஆமா", "சரி", "అవును", "అవునండి", "సరే"].some((word) => value.includes(word));
-}
-
-function isNo(text: string): boolean {
-  const value = normalizeAnswer(text);
-  return /(?:^|\s)(?:no|nope|wrong|incorrect|nahin|nahi)(?:$|\s)/i.test(value)
-    || ["नहीं", "नही", "नाही", "இல்லை", "இல்ல", "வேண்டாம்", "না", "নয়", "కాదు", "కాదండి", "లేదు", "వద్దు"].some((word) => value.includes(word));
-}
+const summaryLabels: Record<string, [string, string, string, string, string]> = {
+  "en-IN": ["Issue", "Location", "Injury reported", "Yes", "No"],
+  "hi-IN": ["समस्या", "जगह", "चोट", "हाँ", "नहीं"],
+  "te-IN": ["సమస్య", "స్థలం", "గాయం", "అవును", "కాదు"],
+  "ta-IN": ["பிரச்சனை", "இடம்", "காயம்", "ஆம்", "இல்லை"],
+  "bn-IN": ["সমস্যা", "স্থান", "আঘাত", "হ্যাঁ", "না"],
+  "mr-IN": ["समस्या", "ठिकाण", "दुखापत", "हो", "नाही"],
+};
 
 export default function CitizenCall() {
   const [language, setLanguage] = useState<Language>(languages[0]);
@@ -69,15 +66,28 @@ export default function CitizenCall() {
   const stepRef = useRef<Step>("issue");
   const issueRef = useRef("");
   const placeRef = useRef("");
-  const positionRef = useRef<{ lat: number; lng: number } | null>(null);
+  const positionRef = useRef<{
+    lat: number;
+    lng: number;
+    location_source: "gps" | "map_pin";
+    accuracy_m?: number;
+  } | null>(null);
   const locationRequest = useRef(0);
   const [locationStatus, setLocationStatus] = useState<"idle" | "loading" | "attached" | "unavailable">("idle");
+  const [showPicker, setShowPicker] = useState(false);
+  const [selectedPin, setSelectedPin] = useState<{ lat: number; lng: number } | null>(null);
 
-  const clearLocation = () => {
+  const choosePin = useCallback((lat: number, lng: number) => {
+    setSelectedPin({ lat, lng: ((lng + 180) % 360 + 360) % 360 - 180 });
+  }, []);
+
+  const clearLocation = useCallback(() => {
     locationRequest.current++;
     positionRef.current = null;
     setLocationStatus("idle");
-  };
+    setSelectedPin(null);
+    setShowPicker(false);
+  }, []);
 
   const attachLocation = () => {
     if (!navigator.geolocation) {
@@ -89,7 +99,12 @@ export default function CitizenCall() {
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
         if (request !== locationRequest.current) return;
-        positionRef.current = { lat: coords.latitude, lng: coords.longitude };
+        positionRef.current = {
+          lat: coords.latitude,
+          lng: coords.longitude,
+          accuracy_m: coords.accuracy,
+          location_source: "gps",
+        };
         setLocationStatus("attached");
       },
       () => {
@@ -104,6 +119,24 @@ export default function CitizenCall() {
   const autoDetectRef = useRef(true);
   const listenRef = useRef<(prompt: string) => void>(() => undefined);
   const submitRef = useRef<() => Promise<void>>(async () => undefined);
+  const submittedRef = useRef(false);
+
+  const readSummary = useCallback(() => {
+    if (!issueRef.current.trim() || !placeRef.current.trim() || !injuryRef.current) {
+      setPhase("review");
+      return;
+    }
+    const current = languageRef.current;
+    const [issueLabel, placeLabel, injuryLabel, yes, no] = summaryLabels[current.code];
+    const injuryAnswer = injuryRef.current === "yes" ? yes : no;
+    const sentence = (value: string) => value.replace(/[.!?।]+$/u, "");
+    stepRef.current = "confirm";
+    setStep("confirm");
+    listenRef.current(
+      `${issueLabel}: ${sentence(issueRef.current)}. ${placeLabel}: ${sentence(placeRef.current)}. ` +
+      `${injuryLabel}: ${injuryAnswer}. ${current.confirm}`,
+    );
+  }, []);
 
   const speak = useCallback((text: string, after?: () => void) => {
     if (!text.trim()) { after?.(); return; }
@@ -144,6 +177,9 @@ export default function CitizenCall() {
   }, []);
 
   const submitComplaint = useCallback(async () => {
+    if (submittedRef.current) return;
+    submittedRef.current = true;
+    stopRecording.current?.();
     locationRequest.current++;
     setLocationStatus((status) => status === "loading" ? "idle" : status);
     setPhase("submitting");
@@ -172,6 +208,7 @@ export default function CitizenCall() {
       setLines((old) => [...old, { role: "agent", text: confirmation }]);
       speak(confirmation);
     } catch (error) {
+      submittedRef.current = false;
       const problem = `Could not register the complaint. ${error instanceof Error ? error.message : "Check that the Core API is running."}`;
       setPhase("error"); setMessage(problem);
       setLines((old) => [...old, { role: "agent", text: problem }]);
@@ -195,22 +232,36 @@ export default function CitizenCall() {
     } else if (currentStep === "place") {
       placeRef.current = answer; setPlace(answer); stepRef.current = "injury"; setStep("injury");
       void aiReply("injury", answer).then((reply) => listenRef.current(reply ?? languageRef.current.injury));
-    } else if (currentStep === "injury") {
-      injuryRef.current = isYes(answer) ? "yes" : isNo(answer) ? "no" : answer;
-      setInjury(injuryRef.current); stepRef.current = "confirm"; setStep("confirm");
-      const summary = `I understood: ${issueRef.current}. Location: ${placeRef.current}. Injury reported: ${injuryRef.current}. Is this correct?`;
-      void aiReply("confirm", answer).then((reply) => listenRef.current(reply ?? `${summary} ${languageRef.current.confirm}`));
-    } else if (currentStep === "confirm") {
-      if (isYes(answer)) void submitRef.current();
-      else if (isNo(answer)) {
-        issueRef.current = ""; placeRef.current = ""; injuryRef.current = "";
-        setIssue(""); setPlace(""); setInjury(""); stepRef.current = "issue"; setStep("issue");
-        void aiReply("issue", answer).then((reply) => listenRef.current(reply ?? languageRef.current.correction));
+    } else {
+      const replacement = correctedPlace(answer, placeRef.current);
+      if (replacement) {
+        if (replacement !== placeRef.current) clearLocation();
+        placeRef.current = replacement;
+        setPlace(replacement);
+        if (currentStep === "confirm") readSummary();
+        else listenRef.current(languageRef.current.injury);
+        return;
+      }
+
+      if (currentStep === "confirm" && confirmationAnswer(answer) === "yes") {
+        void submitRef.current();
+        return;
+      }
+
+      const injuryResponse = currentStep === "injury"
+        ? injuryQuestionAnswer(answer)
+        : confirmationAnswer(answer) ? null : injuryAnswer(answer);
+      if (injuryResponse) {
+        injuryRef.current = injuryResponse;
+        setInjury(injuryResponse);
+        readSummary();
+      } else if (currentStep === "injury") {
+        listenRef.current(languageRef.current.injury);
       } else {
-        void aiReply("confirm", answer).then((reply) => listenRef.current(reply ?? languageRef.current.confirm));
+        setPhase("review");
       }
     }
-  }, [aiReply]);
+  }, [aiReply, clearLocation, readSummary]);
 
   const listen = useCallback((prompt: string) => {
     setPhase("listening"); setMessage(prompt); setLines((old) => [...old, { role: "agent", text: prompt }]);
@@ -245,6 +296,7 @@ export default function CitizenCall() {
           window.clearTimeout(timer);
           stream.getTracks().forEach((track) => track.stop()); activeStream.current = null;
           await context.close();
+          if (submittedRef.current) return;
           const blob = new Blob(chunks, { type: recorderInstance.mimeType || "audio/webm" });
           if (!hasSpeech || blob.size < 1200) { setPhase("error"); setMessage("I didn’t hear speech. Tap Continue and try again, speaking closer to the microphone."); return; }
           setPhase("transcribing"); setMessage("I heard you. Transcribing your answer…");
@@ -258,6 +310,7 @@ export default function CitizenCall() {
             });
             if (!response.ok) throw new Error(`Speech service returned ${response.status}`);
             const data = (await response.json()) as { text: string; language?: string };
+            if (submittedRef.current) return;
             if (!data.text.trim()) throw new Error("No words were recognized");
             if (autoDetectRef.current && stepRef.current === "issue") {
               const match = detectedLanguage(data.language);
@@ -294,6 +347,7 @@ export default function CitizenCall() {
   submitRef.current = submitComplaint;
 
   const begin = () => {
+    submittedRef.current = false;
     clearLocation();
     issueRef.current = ""; placeRef.current = ""; injuryRef.current = "";
     setIssue(""); setPlace(""); setInjury(""); setLines([]); setTicketNumber("");
@@ -317,7 +371,8 @@ export default function CitizenCall() {
 
   const continueAfterError = () => {
     if (autoDetectRef.current && stepRef.current === "issue") { listen(""); return; }
-    listen(step === "issue" ? languageRef.current.hello : step === "place" ? languageRef.current.place : step === "injury" ? languageRef.current.injury : languageRef.current.confirm);
+    if (step === "confirm") { readSummary(); return; }
+    listen(step === "issue" ? languageRef.current.hello : step === "place" ? languageRef.current.place : languageRef.current.injury);
   };
 
   return (
@@ -356,6 +411,30 @@ export default function CitizenCall() {
         {phase === "transcribing" && <div className="mb-4 flex items-center gap-3 rounded-xl bg-sky-50 p-3 text-sky-950"><span className="h-3 w-3 animate-pulse rounded-full bg-sky-500" />Transcribing your answer…</div>}
         {phase === "idle" && <button onClick={begin} className="rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white hover:bg-teal-900">Start conversation</button>}
         {phase === "error" && <div className="flex flex-wrap gap-3"><p className="basis-full text-sm text-rose-700">{message}</p><button onClick={continueAfterError} className="rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white">Continue conversation</button></div>}
+        {phase === "review" && (
+          <div className="space-y-3 rounded-xl border border-slate-200 p-4 text-sm">
+            <p>Correct the complaint details, then review them before registering.</p>
+            <label className="block">Issue
+              <input value={issue} onChange={(event) => {
+                issueRef.current = event.target.value;
+                setIssue(event.target.value);
+              }} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </label>
+            <label className="block">Anyone injured?
+              <select value={injury} onChange={(event) => {
+                injuryRef.current = event.target.value;
+                setInjury(event.target.value);
+              }} className="mt-1 block rounded-lg border border-slate-300 px-3 py-2">
+                <option value="yes">Yes</option>
+                <option value="no">No</option>
+              </select>
+            </label>
+            <button type="button" onClick={readSummary} disabled={!issue.trim() || !place.trim()}
+              className="rounded-lg bg-teal-800 px-3 py-2 font-medium text-white disabled:opacity-50">
+              Read corrected complaint
+            </button>
+          </div>
+        )}
         {step === "confirm" && phase === "listening" && <button onClick={() => void submitComplaint()} className="ml-3 rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white">Confirm and register</button>}
         {phase === "submitting" && <button disabled className="rounded-xl bg-slate-300 px-5 py-3 font-semibold">Registering complaint…</button>}
         {phase === "done" && <div className="flex flex-wrap items-center gap-3"><p className="rounded-xl bg-emerald-50 p-4 font-semibold text-emerald-900">Ticket {ticketNumber} registered.</p><button onClick={() => speak(languageRef.current.readback(issueRef.current, placeRef.current, injuryRef.current, ticketNumber))} className="rounded-xl border border-teal-800 px-5 py-3 font-semibold text-teal-900">Repeat complaint aloud</button><button onClick={reset} className="rounded-xl border border-slate-300 px-5 py-3 font-semibold">Start another report</button></div>}
@@ -371,7 +450,7 @@ export default function CitizenCall() {
         </div>}
         {phase !== "idle" && phase !== "submitting" && phase !== "done" && (
           <div className="mt-4 border-t border-slate-200 pt-4 text-sm">
-            {(step === "injury" || step === "confirm") && (
+            {(step === "injury" || phase === "review") && (
               <label className="mb-4 block">
                 <span className="font-medium text-slate-800">Check or correct the reported place</span>
                 <input
@@ -395,8 +474,28 @@ export default function CitizenCall() {
                 Use my current location
               </button>
             )}
+            {locationStatus !== "attached" && locationStatus !== "loading" && (
+              <button type="button" onClick={() => setShowPicker((open) => !open)}
+                aria-expanded={showPicker} className="ml-4 font-medium text-teal-800 underline">
+                {showPicker ? "Close location map" : "Choose a location on the map"}
+              </button>
+            )}
+            {showPicker && locationStatus !== "attached" && locationStatus !== "loading" && (
+              <div className="mt-3">
+                <p className="mb-2 text-slate-600">Click the issue location, or focus the map and press Enter to select its center.</p>
+                <TicketMap tickets={[]} compact onPick={choosePin} selectedPoint={selectedPin} />
+                <button type="button" disabled={!selectedPin} onClick={() => {
+                  if (!selectedPin) return;
+                  positionRef.current = { ...selectedPin, location_source: "map_pin" };
+                  setLocationStatus("attached");
+                  setShowPicker(false);
+                }} className="mt-2 rounded-lg border border-slate-300 px-3 py-2 font-medium disabled:opacity-50">
+                  Attach selected pin
+                </button>
+              </div>
+            )}
             <p role="status" className="mt-2 text-slate-600">
-              {locationStatus === "attached" && "Device location attached."}
+              {locationStatus === "attached" && (positionRef.current?.location_source === "map_pin" ? "Map pin attached." : "Device location attached.")}
               {locationStatus === "loading" && "Finding your location. You can submit without it."}
               {locationStatus === "unavailable" && "Location unavailable. You can still file with the spoken place."}
             </p>

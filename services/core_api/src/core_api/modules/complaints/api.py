@@ -50,7 +50,12 @@ async def create_complaint(
                 lang=body.lang,
                 location_text=(body.place_text or "").strip() or None,
                 location=location,
-                location_source=LocationSource.GPS if location is not None else LocationSource.NONE,
+                location_source=(
+                    (body.location_source or LocationSource.GPS)
+                    if location is not None
+                    else LocationSource.NONE
+                ),
+                location_accuracy_m=body.accuracy_m,
             )
             db.add(complaint)
             await db.flush()
