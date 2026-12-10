@@ -74,7 +74,8 @@ async def sessionmaker() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "TRUNCATE complaints, tickets, outbox, idempotency_keys, call_sessions "
+                "TRUNCATE complaints, tickets, outbox, idempotency_keys, call_sessions, "
+                "bengaluru_wards "
                 "RESTART IDENTITY CASCADE"
             )
         )

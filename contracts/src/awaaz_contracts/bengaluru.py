@@ -127,7 +127,9 @@ def match_area(place_text: str) -> Area | None:
     place = re.sub(r"^(?:near|nearby|around|at|in) ", "", place)
     place = re.sub(rf"^{CITY} ", "", place)
     place = re.sub(rf" (?:in )?{CITY}(?: karnataka(?: india)?)?$", "", place)
-    place = re.sub(r" (?:nearby|area|junction|bus stop|metro station|அருகில்|பகுதி)$", "", place)
+    place = re.sub(
+        r" (?:nearby|area|junction|(?:bus )?stop|metro station|அருகில்|பகுதி)$", "", place
+    )
     if area := BY_ALIAS.get(place):
         return area
 

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Sequence, String, Text, func
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, Sequence, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import UserDefinedType
@@ -13,6 +13,13 @@ class GeographyPoint(UserDefinedType[str]):
 
     def get_col_spec(self, **kw: Any) -> str:
         return "geography(Point, 4326)"
+
+
+class WardBoundary(UserDefinedType[str]):
+    cache_ok = True
+
+    def get_col_spec(self, **kw: Any) -> str:
+        return "geometry(MultiPolygon, 4326)"
 
 
 class Base(DeclarativeBase):
@@ -61,8 +68,22 @@ class Complaint(Base):
     location_text: Mapped[str | None] = mapped_column(Text)
     location: Mapped[str | None] = mapped_column(GeographyPoint())
     location_source: Mapped[str] = mapped_column(String, server_default="none")
+    location_accuracy_m: Mapped[float | None] = mapped_column(Float)
     lang: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BengaluruWard(Base):
+    __tablename__ = "bengaluru_wards"
+    __table_args__ = (Index("ix_bengaluru_wards_boundary", "boundary", postgresql_using="gist"),)
+
+    corporation: Mapped[str] = mapped_column(Text, primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    name_kn: Mapped[str] = mapped_column(Text)
+    boundary_version: Mapped[str] = mapped_column(Text)
+    source_url: Mapped[str] = mapped_column(Text)
+    boundary: Mapped[str] = mapped_column(WardBoundary())
 
 
 class Outbox(Base):

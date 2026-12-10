@@ -32,6 +32,8 @@ async def test_unknown_or_ambiguous_place_remains_unlocated(place: str) -> None:
         ("Near the lake in Bellandur, Bengaluru", 12.927, 77.679),
         ("Bengaluru, Belandur.", 12.927, 77.679),
         ("Belandur, Bengaluru.", 12.927, 77.679),
+        ("Belandur bus stop, Bangalore.", 12.927, 77.679),
+        ("Indiranagar Stop Bengaluru.", 12.978, 77.639),
         ("Area is Belandur, Bengaluru.", 12.927, 77.679),
         ("My location is near Belandur, Bangalore.", 12.927, 77.679),
     ],

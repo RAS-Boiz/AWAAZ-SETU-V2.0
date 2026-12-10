@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { TicketLocation } from "./ticket-map";
+import { wardStatusLabel } from "./ward-label";
 
 const TicketMap = dynamic(() => import("./ticket-map"), {
   ssr: false,
@@ -22,10 +23,19 @@ export default function Home() {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"table" | "map">("table");
+  const [areaFilter, setAreaFilter] = useState("");
+  const [wardNumber, setWardNumber] = useState("");
 
   useEffect(() => {
+    const controller = new AbortController();
+    const filters = new URLSearchParams();
+    if (areaFilter === "verification") filters.set("ward_status", "verification_needed");
+    else if (areaFilter) {
+      filters.set("corporation", areaFilter);
+      if (Number(wardNumber) > 0) filters.set("ward_number", wardNumber);
+    }
     const load = () =>
-      fetch(`${API_URL}/tickets`)
+      fetch(`${API_URL}/tickets?${filters}`, { signal: controller.signal })
         .then((r) => {
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           return r.json() as Promise<Ticket[]>;
@@ -36,11 +46,13 @@ export default function Home() {
           );
           setError(null);
         })
-        .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+        .catch((e: unknown) => {
+          if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+        });
     load();
     const t = setInterval(load, POLL_MS);
-    return () => clearInterval(t);
-  }, []);
+    return () => { controller.abort(); clearInterval(t); };
+  }, [areaFilter, wardNumber]);
 
   return (
     <main className="mx-auto max-w-5xl p-8">
@@ -59,7 +71,28 @@ export default function Home() {
           </button>
         ))}
       </div>
-      {view === "map" ? <TicketMap tickets={tickets} /> : <div className="overflow-x-auto"><table className="w-full border-collapse bg-white text-left text-sm shadow-sm">
+      <div className="mb-4 flex flex-wrap gap-3 text-sm">
+        <label className="flex items-center gap-2">
+          Jurisdiction
+          <select value={areaFilter} onChange={(event) => { setAreaFilter(event.target.value); setWardNumber(""); }}
+            className="rounded-md border border-slate-300 px-2 py-1">
+            <option value="">All complaints</option>
+            <option value="verification">Ward verification needed</option>
+            {["Central", "East", "North", "South", "West"].map((corporation) => (
+              <option key={corporation} value={corporation}>Bengaluru {corporation}</option>
+            ))}
+          </select>
+        </label>
+        {areaFilter && areaFilter !== "verification" && (
+          <label className="flex items-center gap-2">
+            Ward number
+            <input type="number" min="1" step="1" value={wardNumber}
+              onChange={(event) => setWardNumber(event.target.value)}
+              className="w-24 rounded-md border border-slate-300 px-2 py-1" />
+          </label>
+        )}
+      </div>
+      {view === "map" ? <TicketMap tickets={tickets} wardsUrl={`${API_URL}/wards`} /> : <div className="overflow-x-auto"><table className="w-full border-collapse bg-white text-left text-sm shadow-sm">
         <thead className="bg-slate-800 text-slate-50">
           <tr>
             <th className="px-3 py-2">Ticket</th>
@@ -84,8 +117,11 @@ export default function Home() {
               <td className="px-3 py-2 capitalize">{t.category}</td>
               <td className="px-3 py-2">{t.status}</td>
               <td className="px-3 py-2">
-                {t.place_text || (t.lat != null && t.lng != null ? "Device location" : "Unlocated")}
+                {t.place_text || (t.location_source === "map_pin" ? "Map pin" : t.lat != null && t.lng != null ? "Device location" : "Unlocated")}
                 {t.location_source === "geocoded" && <span className="block text-xs text-slate-500">Approximate area</span>}
+                <span className="block text-xs text-slate-500">
+                  {wardStatusLabel(t.ward, t.suggested_wards)}
+                </span>
               </td>
               <td className="px-3 py-2">{t.reporter_count}</td>
               <td className="px-3 py-2">{new Date(t.created_at).toLocaleString("en-IN")}</td>

@@ -122,6 +122,45 @@ coordinates take precedence. Unmatched places remain in the ticket table.
 Set `GEOCODER_PROVIDER=disabled` in the root
 `.env` to turn off the offline Bengaluru lookup.
 
+### Bengaluru ward identification
+
+Apply the Core API migrations before importing boundaries. Use a GeoJSON
+conversion of the verified [final GBA ward map](https://data.opencity.in/dataset/gba-wards-delimitation-2025)
+with properties `Corporation`, `ward_id`, `ward_name`, and `ward_name_kn`.
+Run this from the repo root against the intended PostgreSQL database:
+
+```bash
+uv run python -m core_api.ward_import path/to/wards.geojson \
+  --version gba-369-2025-12 --source-url https://data.opencity.in/dataset/gba-wards-delimitation-2025
+```
+
+The importer requires 369 distinct corporation and ward-number pairs with
+English and Kannada names. It stores the version and source and replaces the
+boundary set in one transaction. Only install a file checked against the
+applicable final notifications. The migration starts with an empty ward table.
+
+For a pilot, add `--pilot-ward East:47` to import only Bellanduru from that
+GeoJSON. Repeat the option to select more wards. A pilot import updates only
+the selected wards and preserves existing wards. Use the same boundary version
+as any installed wards. Points outside the loaded polygons stay in verification.
+
+Without a verified point match, the Core API can suggest wards from the
+reported place. The bundled names come from the 369-ward OpenCity layer
+distributed by [Bharatlas](https://bharatlas.com/api/v1/layers/wards_bengaluru_gba).
+Matching checks English and Kannada ward names and the known Bengaluru
+speech aliases. It can show multiple candidates and leaves unmatched names
+for review. Suggestions use only name metadata, so they work before any
+polygons are imported. They do not change a ticket's ward verification status
+or route it to an authority.
+
+In the citizen flow, attach device GPS or select and attach a map pin before
+confirming. The ticket shows its ward and corporation if a single polygon
+covers the location and its uncertainty is clear of the boundary. Spoken-only
+locations, GPS points without accuracy, and ambiguous points show **Ward
+verification needed**. The officer dashboard displays boundaries, identifies
+the ward on each ticket, and can filter tickets by jurisdiction. The ward
+lookup identifies geography only. Registration stays within Awaaz Setu.
+
 Make a fake call (no Exotel account needed):
 
 ```bash
