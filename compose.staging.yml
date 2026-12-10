@@ -47,6 +47,11 @@ services:
   core_api:
     <<: *py
     image: ${IMAGE_REPO}/awaaz-core_api:staging
+    environment:
+      EMBEDDING_CACHE_DIR: /models  # ~240 MB, downloaded on first start
+      RECORDINGS_DIR: /data/recordings
+      PUBLIC_API_BASE: https://api-staging.awaazsetu.in
+    volumes: [embedding_models:/models, recordings:/data/recordings]
     depends_on: { postgres: { condition: service_healthy } }
 
   outbox_relay:
@@ -90,4 +95,6 @@ services:
     depends_on: [speech_ai]
     restart: unless-stopped
 
-volumes: { pgdata: {}, redisdata: {}, temporaldata: {}, caddy_data: {}, whisper_models: {} }
+volumes:
+  { pgdata: {}, redisdata: {}, temporaldata: {}, caddy_data: {}, whisper_models: {},
+    embedding_models: {}, recordings: {} }

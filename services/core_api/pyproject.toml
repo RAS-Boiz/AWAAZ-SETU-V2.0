@@ -13,6 +13,11 @@ dependencies = [
     "redis>=5.2",
     "pydantic-settings>=2.6",
     "python-multipart>=0.0.18",
+    "httpx>=0.28",
+    "rapidfuzz>=3.10",
+    "fastembed>=0.7,<0.10",
+    "pgvector>=0.3",
+    "numpy>=1.26",
 ]
 
 [build-system]

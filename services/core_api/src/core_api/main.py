@@ -1,18 +1,50 @@
+import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from core_api.db.session import SessionLocal
+from core_api.embeddings import embedder
 from core_api.modules.complaints.api import router as complaints_router
+from core_api.modules.geo.api import router as geo_router
+from core_api.modules.geo.service import seed_landmarks
+from core_api.modules.recordings.api import router as recordings_router
+from core_api.modules.routing.rules import seed_rules
 from core_api.modules.telephony.api import router as telephony_router
 from core_api.modules.tickets.api import router as tickets_router
+from core_api.modules.understanding.api import router as understanding_router
 from core_api.settings import settings
 
 logging.basicConfig(
     level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s"
 )
 
-app = FastAPI(title="Awaaz Setu Core API", version="0.1.0")
+log = logging.getLogger(__name__)
+
+
+async def seed() -> None:
+    """Idempotent seed data: landmarks (CSV) and routing rules for the pilot city."""
+    async with SessionLocal() as db, db.begin():
+        await seed_landmarks(db, settings.city_id)
+        await seed_rules(db, settings.city_id)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    try:
+        await seed()
+    except Exception:
+        log.exception("seeding failed; the API still starts")
+    # The embedding model loads in the background; until then grouping is skipped.
+    loading = asyncio.create_task(embedder.load_in_background())
+    yield
+    loading.cancel()
+
+
+app = FastAPI(title="Awaaz Setu Core API", version="0.2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -22,6 +54,9 @@ app.add_middleware(
 app.include_router(complaints_router)
 app.include_router(telephony_router)
 app.include_router(tickets_router)
+app.include_router(understanding_router)
+app.include_router(geo_router)
+app.include_router(recordings_router)
 
 
 @app.get("/healthz")

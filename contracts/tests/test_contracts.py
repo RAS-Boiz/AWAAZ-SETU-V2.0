@@ -31,3 +31,52 @@ def test_event_envelope_roundtrip() -> None:
     assert back == e
     assert back.event_id.startswith("evt_")
     assert back.occurred_at.tzinfo is not None
+
+
+def test_v1_models_roundtrip() -> None:
+    from datetime import UTC, datetime
+
+    from awaaz_contracts.events import TicketPriorityChanged
+    from awaaz_contracts.models import (
+        GeoResolveResult,
+        LandmarkMatch,
+        Priority,
+        TicketLocationUpdate,
+        UnderstandResult,
+    )
+
+    u = UnderstandResult(
+        category=Category.POTHOLE,
+        injury=None,
+        landmark_text="mg road",
+        summary_en="Pothole near MG Road",
+        confidence=0.9,
+        method="llm+embed",
+        missing_fields=["injury"],
+    )
+    assert UnderstandResult.model_validate_json(u.model_dump_json()) == u
+    g = GeoResolveResult(
+        matches=[LandmarkMatch(landmark_id=1, name="X", ward_id="w", lat=1, lng=2, score=90)]
+    )
+    assert GeoResolveResult.model_validate_json(g.model_dump_json()) == g
+    c = ComplaintCreated(
+        complaint_id=uuid4(),
+        ticket_id=uuid4(),
+        ticket_number="AS-1",
+        department="Roads",
+        deadline_at=datetime.now(UTC),
+        priority=Priority.HIGH,
+    )
+    assert ComplaintCreated.model_validate_json(c.model_dump_json()) == c
+    e = TicketPriorityChanged.model_validate({"ticket_id": "t", "from": "normal", "to": "high"})
+    assert e.model_dump(by_alias=True)["from"] == "normal"
+    TicketLocationUpdate(landmark_id=3)
+    TicketLocationUpdate(lat=12.9, lng=77.6)
+
+
+def test_week1_complaint_payload_still_valid() -> None:
+    old = {"session_id": "s", "caller_phone": "+91", "category": "pothole"}
+    m = CreateComplaint.model_validate(old)
+    assert m.landmark_id is None and m.injury is False and not m.needs_review
+    stored = {"complaint_id": str(uuid4()), "ticket_id": str(uuid4()), "ticket_number": "AS-1"}
+    assert ComplaintCreated.model_validate(stored).department == ""

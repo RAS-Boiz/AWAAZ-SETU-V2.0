@@ -11,10 +11,17 @@ concurrency:
 jobs:
   python:
     runs-on: ubuntu-latest
+    env:
+      # /understand and grouping tests use the real multilingual embedding model (~240 MB).
+      EMBEDDING_CACHE_DIR: /home/runner/.cache/fastembed
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with: { python-version: "3.12" }
+      - uses: actions/cache@v4
+        with:
+          path: /home/runner/.cache/fastembed
+          key: fastembed-paraphrase-multilingual-MiniLM-L12-v2
       # Same Postgres image as local (PostGIS + pgvector), so CI never drifts from dev.
       - run: docker compose up -d --build --wait postgres redis
       - run: uv sync --all-packages --frozen
