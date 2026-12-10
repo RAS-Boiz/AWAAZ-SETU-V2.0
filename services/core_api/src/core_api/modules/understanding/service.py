@@ -139,9 +139,11 @@ async def understand(db: AsyncSession, req: UnderstandRequest) -> UnderstandResu
         extraction.category if extraction else None, pred, kw_cat
     )
 
-    injury = kw.injury(toks)
-    if injury is None and extraction is not None:
-        injury = extraction.injury
+    injury = kw.injury(toks)  # "chot lagi" -> True, "chot nahi lagi" -> False, unsaid -> None
+    if injury is None and extraction is not None and extraction.injury:
+        # Trust the LLM only for "someone was hurt": it answers false when injury simply
+        # wasn't mentioned, and the agent must then ask (seen on a staging call 2026-12-11).
+        injury = True
 
     landmark = (extraction.landmark_text if extraction else None) or extract_landmark_words(text)
     if landmark is None and await resolve(db, text, settings.city_id):
