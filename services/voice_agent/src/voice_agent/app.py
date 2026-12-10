@@ -121,9 +121,12 @@ async def create_complaint(session: str, caller: str | None, intake: Intake) -> 
         timeout=settings.core_api_timeout_s,
         transport=core_api_transport,
     ) as c:
+        headers = {"Idempotency-Key": idempotency_key(session)}
+        if settings.core_api_service_token:
+            headers["Authorization"] = f"Bearer {settings.core_api_service_token}"
         r = await c.post(
             "/complaints",
-            headers={"Idempotency-Key": idempotency_key(session)},
+            headers=headers,
             json=body.model_dump(mode="json"),
         )
         r.raise_for_status()
