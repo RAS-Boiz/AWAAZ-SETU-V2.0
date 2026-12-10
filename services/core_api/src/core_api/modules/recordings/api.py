@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from awaaz_contracts.models import RecordingUrl
 from core_api.db.models import Complaint
 from core_api.db.session import get_session
+from core_api.modules.auth.deps import current_officer, is_service_token
 from core_api.modules.tickets.api import recording_path
 from core_api.settings import settings
 
@@ -30,16 +31,15 @@ _SESSION = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
 
 def _require_token(authorization: str) -> None:
-    token = settings.internal_api_token
-    if not token:
+    if not settings.core_api_service_token:
         raise HTTPException(status_code=503, detail="recordings are not configured")
-    if not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+    if not is_service_token(authorization):
         raise HTTPException(status_code=401, detail="invalid token")
 
 
 def _sign(complaint_id: UUID, expires: int) -> str:
     msg = f"{complaint_id}:{expires}".encode()
-    return hmac.new(settings.internal_api_token.encode(), msg, hashlib.sha256).hexdigest()
+    return hmac.new(settings.core_api_service_token.encode(), msg, hashlib.sha256).hexdigest()
 
 
 @router.put("/recordings/{session_id}", status_code=204)
@@ -66,9 +66,13 @@ async def _complaint_recording(db: AsyncSession, complaint_id: UUID) -> str:
     return complaint.session_id
 
 
-@router.get("/recordings/{complaint_id}/url", response_model=RecordingUrl)
+@router.get(
+    "/recordings/{complaint_id}/url",
+    response_model=RecordingUrl,
+    dependencies=[Depends(current_officer)],
+)
 async def signed_url(complaint_id: UUID, db: AsyncSession = Depends(get_session)) -> RecordingUrl:
-    if not settings.internal_api_token:
+    if not settings.core_api_service_token:
         raise HTTPException(status_code=404, detail="recordings are not configured")
     await _complaint_recording(db, complaint_id)
     expires = int(time.time()) + LINK_SECONDS
@@ -83,7 +87,7 @@ async def signed_url(complaint_id: UUID, db: AsyncSession = Depends(get_session)
 async def audio(
     complaint_id: UUID, expires: int, sig: str, db: AsyncSession = Depends(get_session)
 ) -> FileResponse:
-    if not settings.internal_api_token or expires < time.time():
+    if not settings.core_api_service_token or expires < time.time():
         raise HTTPException(status_code=403, detail="link expired")
     if not hmac.compare_digest(sig, _sign(complaint_id, expires)):
         raise HTTPException(status_code=403, detail="bad signature")

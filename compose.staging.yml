@@ -51,6 +51,9 @@ services:
       EMBEDDING_CACHE_DIR: /models  # ~240 MB, downloaded on first start
       RECORDINGS_DIR: /data/recordings
       PUBLIC_API_BASE: https://api-staging.awaazsetu.in
+      # Officer sign-in: the cookie is HTTPS-only; dash-staging and api-staging are same-site.
+      SESSION_COOKIE_SECURE: "true"
+      CORE_API_SERVICE_TOKEN: ${CORE_API_SERVICE_TOKEN:?set CORE_API_SERVICE_TOKEN in .env}
     volumes: [embedding_models:/models, recordings:/data/recordings]
     depends_on: { postgres: { condition: service_healthy } }
 
@@ -68,6 +71,7 @@ services:
     image: ${IMAGE_REPO}/awaaz-voice_agent:staging
     environment:
       SPEECH_AI_URL: http://speech_ai:8200
+      CORE_API_SERVICE_TOKEN: ${CORE_API_SERVICE_TOKEN:?set CORE_API_SERVICE_TOKEN in .env}
     depends_on: [speech_ai]
     stop_grace_period: 10m # let live calls finish during deploys
 

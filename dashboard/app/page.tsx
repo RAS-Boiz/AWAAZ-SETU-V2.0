@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { TicketLocation } from "./ticket-map";
 import { categoryColors, categoryLabels, statusStyle } from "./categories";
+import OfficerSignIn, { type Officer } from "./officer-sign-in";
 
 const TicketMap = dynamic(() => import("./ticket-map"), {
   ssr: false,
@@ -20,14 +21,41 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const POLL_MS = 3000; // week 5: replace polling with the /realtime WebSocket
 
 export default function Home() {
+  // undefined: still checking the session cookie; null: signed out.
+  const [officer, setOfficer] = useState<Officer | null | undefined>(undefined);
+  const [signInNotice, setSignInNotice] = useState("");
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"table" | "map">("table");
 
   useEffect(() => {
+    fetch(`${API_URL}/auth/officer/me`, { credentials: "include" })
+      .then((r) => (r.ok ? (r.json() as Promise<Officer>) : null))
+      .then(setOfficer)
+      .catch(() => {
+        setOfficer(null);
+        setSignInNotice("The ticket service cannot be reached right now.");
+      });
+  }, []);
+
+  const signOut = async () => {
+    await fetch(`${API_URL}/auth/officer/logout`, { method: "POST", credentials: "include" }).catch(() => undefined);
+    setOfficer(null);
+    setTickets([]);
+    setSignInNotice("You have signed out.");
+  };
+
+  useEffect(() => {
+    if (!officer) return;
     const load = () =>
-      fetch(`${API_URL}/tickets`)
+      fetch(`${API_URL}/tickets`, { credentials: "include" })
         .then((r) => {
+          if (r.status === 401) {
+            setOfficer(null);
+            setTickets([]);
+            setSignInNotice("Your session has ended. Please sign in again.");
+            throw new Error("signed out");
+          }
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           return r.json() as Promise<Ticket[]>;
         })
@@ -41,7 +69,14 @@ export default function Home() {
     load();
     const t = setInterval(load, POLL_MS);
     return () => clearInterval(t);
-  }, []);
+  }, [officer]);
+
+  if (officer === undefined) {
+    return <main className="mx-auto max-w-6xl px-4 py-16 text-center text-slate-600 sm:px-6"><p role="status">Checking your sign-in…</p></main>;
+  }
+  if (officer === null) {
+    return <OfficerSignIn apiUrl={API_URL} notice={signInNotice} onSignedIn={(signedIn) => { setSignInNotice(""); setError(null); setOfficer(signedIn); }} />;
+  }
 
   const newCount = tickets.filter((t) => t.status === "new").length;
   const reportCount = tickets.reduce((sum, t) => sum + t.reporter_count, 0);
@@ -55,6 +90,15 @@ export default function Home() {
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+      <div className="mb-6 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm shadow-sm">
+        <p className="text-slate-700">
+          Signed in as <strong className="text-navy-950">{officer.name}</strong>{" "}
+          <span className="text-slate-500">({officer.email})</span>
+        </p>
+        <button type="button" onClick={() => void signOut()} className="font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
+          Sign out
+        </button>
+      </div>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-slate-300 pb-5">
         <div>
           <p className="text-sm font-semibold uppercase tracking-wider text-navy-700">Officer workspace</p>

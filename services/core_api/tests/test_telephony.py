@@ -45,6 +45,7 @@ async def test_vobiz_complaint_gets_caller_from_answer_url(client, count):
     assert stream is not None
     sid = parse_qs(urlparse((stream.text or "").strip()).query)["session"][0]
     body = {"session_id": sid, "caller_phone": "unknown", "category": "garbage"}
-    r = await client.post("/complaints", json=body, headers={"Idempotency-Key": f"{sid}-final"})
+    headers = {"Authorization": "Bearer test-service-token", "Idempotency-Key": f"{sid}-final"}
+    r = await client.post("/complaints", json=body, headers=headers)
     assert r.status_code == 200
     assert await count("complaints", f"session_id = '{sid}' AND caller_phone = '919876543210'") == 1

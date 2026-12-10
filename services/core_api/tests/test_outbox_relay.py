@@ -25,7 +25,8 @@ async def test_relay_publishes_and_marks(sessionmaker, redis, count):
 
 async def test_complaint_to_stream_end_to_end(client, sessionmaker, redis):
     body = {"session_id": "s9", "caller_phone": "+91x", "category": "water"}
-    r = await client.post("/complaints", json=body, headers={"Idempotency-Key": "e2e"})
+    headers = {"Authorization": "Bearer test-service-token", "Idempotency-Key": "e2e"}
+    r = await client.post("/complaints", json=body, headers=headers)
     assert await relay_once(sessionmaker, redis) == 1
     [(_, fields)] = await redis.xrange(TICKETS_STREAM, "-", "+")
     evt = EventEnvelope.model_validate_json(fields["event"])

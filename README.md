@@ -19,9 +19,11 @@ confirms. Officers see every ticket as it arrives, in a table and on a map.
 - **Nothing is filed without confirmation.** An LLM can suggest wording, but the code keeps
   the yes/no check before a ticket is created.
 - **Map locations** from the citizen's device, or approximate points for spoken Bengaluru areas.
+- **Sign-in where it matters.** Officers sign in with email and password. Citizens need no
+  account, but verify their mobile number with an SMS code before a web complaint is filed.
 
 > **Status: early prototype.** Every part of the system is connected end to end, but most
-> modules are still simple: keyword categories, a fixed phone language, and no officer login.
+> modules are still simple: keyword categories, a fixed phone language, and no real SMS provider.
 > See [Roadmap](#roadmap).
 
 ## Screenshots
@@ -44,7 +46,7 @@ confirms. Officers see every ticket as it arrives, in a table and on a map.
                                      └── WebSocket audio ──► voice agent ──► speech_ai (/transcribe)
                                                                │ keypad 1 = confirm
  Citizen ── web page /citizen ──► speech_ai (/transcribe, /dialogue, /speak)
-                │ spoken "yes" = confirm                       │
+                │ "yes" + SMS code = confirm                   │
                 └──────────────► POST /complaints ◄────────────┘   (Idempotency-Key)
 
  Core API, one transaction: ticket + complaint + outbox row + idempotency key
@@ -56,7 +58,7 @@ confirms. Officers see every ticket as it arrives, in a table and on a map.
 | Path | What it is |
 |---|---|
 | `contracts/` | Pydantic models, the event envelope and Bengaluru place names, shared by every service |
-| `services/core_api/` | FastAPI modular monolith (`complaints`, `telephony`, `tickets`), Alembic migrations, outbox relay |
+| `services/core_api/` | FastAPI modular monolith (`auth`, `complaints`, `telephony`, `tickets`), Alembic migrations, outbox relay, officer admin CLI |
 | `services/workers/` | Temporal worker and Redis Streams consumer (`workflow-starter`); ticket lifecycle and geocoding |
 | `services/voice_agent/` | Exotel and Vobiz WebSocket protocols, silence-based utterance buffering, keypad-confirmed intake, spoken prompts, fake callers |
 | `services/speech_ai/` | Speech API: transcription (Sarvam Saaras or local faster-whisper), dialogue suggestions and speech output (Sarvam) |
@@ -78,7 +80,7 @@ docker compose up -d --build     # whole stack; add DASHBOARD_PORT=3001 if 3000 
 | URL | What |
 |---|---|
 | http://localhost:3000/citizen | Report a problem by voice (use Chrome or Edge, and allow the microphone) |
-| http://localhost:3000 | Officer dashboard |
+| http://localhost:3000 | Officer dashboard (create an account first: [Accounts and sign-in](#accounts-and-sign-in)) |
 | http://localhost:8000/docs | Core API (OpenAPI) |
 | http://localhost:8200/docs | Speech API |
 | http://localhost:8233 | Temporal UI |
@@ -102,8 +104,9 @@ For example, `WHISPER_MODEL=small` in `.env` changes the speech model. The same 
 Open `/citizen`, choose a language or leave it on automatic detection, and press
 **Start speaking**. The page records one short turn at a time, stopping when you pause, and
 sends each turn to `speech_ai` for transcription. It asks for the problem, then the place,
-then whether anyone was hurt. It reads the complaint back and files it when you say yes or
-press **Confirm and register**. You can attach your device location before filing.
+then whether anyone was hurt. It reads the complaint back. When you say yes or press
+**Confirm and register**, it asks for your mobile number and the 6-digit code sent to it, then
+files the complaint. You can attach your device location before filing.
 
 Without a Sarvam key, the page uses local faster-whisper for transcription, fixed prompts for
 the dialogue, and the browser's own voice for speech.
@@ -138,6 +141,46 @@ Koramangala, HSR Layout, Whitefield or Silk Board, and stores an approximate poi
 landmark followed by its area also works, for example "bus stop near Koramangala". Unmatched
 places stay in the ticket table without a map point. Set `GEOCODER_PROVIDER=disabled` in `.env`
 to turn this off.
+
+## Accounts and sign-in
+
+**Officers** sign in at http://localhost:3000 with an email and password. There is no sign-up
+page: create accounts from the command line.
+
+```bash
+docker compose exec core_api python -m core_api.manage create-officer \
+  --email asha@example.in --name "Asha Rao"         # prompts for a password (10+ characters)
+docker compose exec core_api python -m core_api.manage reset-password --email asha@example.in
+docker compose exec core_api python -m core_api.manage deactivate --email asha@example.in
+```
+
+Signing in sets an httpOnly session cookie (12 hours). `GET /tickets` and the dashboard need it.
+Five wrong passwords lock the account for 15 minutes. Resetting a password or deactivating an
+account ends that officer's sessions.
+
+| Officer sign-in | Signed in |
+|---|---|
+| <img src="docs/images/officer-sign-in.png" alt="Officer sign-in form with official email and password fields" width="420"> | <img src="docs/images/officer-signed-in.png" alt="Officer dashboard with a 'Signed in as Demo Officer' bar and sign-out link above the ticket summary" width="420"> |
+
+**Citizens** don't need an account. When they confirm a web report, they verify their mobile
+number with a 6-digit SMS code (10 minutes, 5 tries, one new code per 30 seconds and at most 5
+an hour). The complaint is then filed under that verified number. The citizen can see only
+their own ticket (`GET /citizen/tickets/{id}`). Phone calls are filed by the voice agent with a
+server-to-server token, `CORE_API_SERVICE_TOKEN`. The caller's number comes from the call.
+
+<p align="center">
+  <img src="docs/images/citizen-verify.png" alt="Citizen page after confirming a Hindi complaint: a 'Verify your mobile number to file' panel with the masked number, a test-mode code, a 6-digit code field and a resend countdown" width="640">
+</p>
+
+There is no SMS provider yet (`MESSAGING_PROVIDER=fake`). The Core API logs each message with
+the number masked. Locally, `AUTH_OTP_ECHO=true` also shows the code on screen in a "Test mode"
+note. Turn it off anywhere real people use the service, because it lets anyone verify any number.
+
+| Setting | Local default | Behind HTTPS |
+|---|---|---|
+| `CORE_API_SERVICE_TOKEN` | `local-dev-service-token` | a long random value (`openssl rand -hex 32`), same for Core API and voice agent |
+| `SESSION_COOKIE_SECURE` | `false` | `true` |
+| `AUTH_OTP_ECHO` | `true` | `false`, once a real SMS provider exists |
 
 ## Configuration
 
@@ -228,12 +271,14 @@ on every pull request. `services/speech_ai` has no tests yet and is not type-che
   and `infra/staging/Caddyfile` run the stack behind HTTPS. The speech service is reachable only
   with the team token. CI builds images to GHCR and deploys on every push to `main`, once the
   `STAGING_HOST` and `API_HOST` repository variables and the `STAGING_SSH_KEY` secret are set.
-  Set `WHISPER_MODEL` in the server's `/opt/awaaz/.env` to change the speech model.
+  Set `WHISPER_MODEL` in the server's `/opt/awaaz/.env` to change the speech model. That file
+  also needs `CORE_API_SERVICE_TOKEN` and `SESSION_COOKIE_SECURE=true` (see `.env.example`).
+  Create officers with `docker compose -f compose.staging.yml exec core_api python -m core_api.manage create-officer …`.
 - **Single server.** [deploy/README.md](deploy/README.md) runs the same stack behind Caddy with
   automatic HTTPS.
 
-Neither deployment has user authentication or rate limiting yet. Add them before opening the
-service to the public.
+Neither deployment has per-IP rate limiting or a real SMS provider yet, and phone-provider
+webhooks are not signature-checked. Add them before opening the service to the public.
 
 ## Roadmap
 

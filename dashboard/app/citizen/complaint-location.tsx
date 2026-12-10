@@ -12,9 +12,11 @@ const TicketMap = dynamic(() => import("../ticket-map"), {
 export default function ComplaintLocation({
   apiUrl,
   ticketId,
+  token,
 }: {
   apiUrl: string;
   ticketId: string;
+  token: string; // the citizen's verification token: they may see only their own ticket
 }) {
   const [ticket, setTicket] = useState<TicketLocation | null>(null);
   const [waiting, setWaiting] = useState(true);
@@ -25,12 +27,13 @@ export default function ComplaintLocation({
     let retry: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
-        const response = await fetch(`${apiUrl}/tickets?ticket_id=${encodeURIComponent(ticketId)}`, {
+        const response = await fetch(`${apiUrl}/citizen/tickets/${encodeURIComponent(ticketId)}`, {
           cache: "no-store",
+          headers: { Authorization: `Bearer ${token}` },
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
         });
         if (response.ok) {
-          const [result] = (await response.json()) as TicketLocation[];
+          const result = (await response.json()) as TicketLocation;
           if (controller.signal.aborted) return;
           if (result?.lat != null && result.lng != null) {
             setTicket(result);
@@ -49,7 +52,7 @@ export default function ComplaintLocation({
       controller.abort();
       clearTimeout(retry);
     };
-  }, [apiUrl, ticketId]);
+  }, [apiUrl, ticketId, token]);
 
   return (
     <section className="mt-6 border-t border-slate-200 pt-5" aria-label="Reported location">
