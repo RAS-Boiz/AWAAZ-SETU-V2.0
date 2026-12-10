@@ -3,6 +3,7 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
+import { categoryColors, categoryLabels } from "./categories";
 import { wardLabel, wardStatusLabel, type WardIdentity } from "./ward-label";
 
 export type TicketLocation = {
@@ -16,15 +17,6 @@ export type TicketLocation = {
   location_source?: "gps" | "map_pin" | "geocoded" | "none";
   ward?: WardIdentity | null;
   suggested_wards?: WardIdentity[];
-};
-
-const categoryColors: Record<string, string> = {
-  pothole: "#b45309",
-  water: "#1d4ed8",
-  garbage: "#15803d",
-  streetlight: "#7e22ce",
-  drain: "#0e7490",
-  other: "#475569",
 };
 
 const tileUrl = process.env.NEXT_PUBLIC_MAP_TILE_URL
@@ -50,6 +42,7 @@ export default function TicketMap({
   const map = useRef<L.Map | null>(null);
   const markers = useRef<L.LayerGroup | null>(null);
   const previousPoints = useRef<string | null>(null);
+  const pinMarker = useRef<L.CircleMarker | null>(null);
   const located = tickets.filter((ticket) => ticket.lat != null && ticket.lng != null).length;
 
   useEffect(() => {
@@ -70,43 +63,41 @@ export default function TicketMap({
     const instance = map.current;
     if (!instance || !onPick) return;
     const choose = (event: L.LeafletMouseEvent) => onPick(event.latlng.lat, event.latlng.lng);
-    const chooseCenter = (event: L.LeafletKeyboardEvent) => {
-      if (event.originalEvent.key !== "Enter") return;
-      const center = instance.getCenter();
-      onPick(center.lat, center.lng);
-    };
-    instance.on("click", choose).on("keypress", chooseCenter);
-    return () => { instance.off("click", choose).off("keypress", chooseCenter); };
+    instance.on("click", choose);
+    return () => { instance.off("click", choose); };
   }, [onPick]);
-
-  useEffect(() => {
-    const instance = map.current;
-    if (!instance || !selectedPoint) return;
-    const pin = L.circleMarker([selectedPoint.lat, selectedPoint.lng], { radius: 8 }).addTo(instance);
-    return () => { pin.remove(); };
-  }, [selectedPoint]);
 
   useEffect(() => {
     const instance = map.current;
     if (!instance || !wardsUrl) return;
     const controller = new AbortController();
-    let wards: L.GeoJSON | undefined;
+    let boundaries: L.GeoJSON | undefined;
     void fetch(wardsUrl, { signal: controller.signal })
       .then((response) => response.ok ? response.json() : null)
-      .then((boundaries: Parameters<typeof L.geoJSON>[0]) => {
-        if (controller.signal.aborted || !boundaries) return;
-        wards = L.geoJSON(boundaries, {
+      .then((geojson: Parameters<typeof L.geoJSON>[0]) => {
+        if (controller.signal.aborted || !geojson) return;
+        boundaries = L.geoJSON(geojson, {
           style: { color: "#0f766e", weight: 1, fillOpacity: 0.06 },
           onEachFeature: (feature, layer) => {
-            const label = document.createElement("div");
-            label.textContent = feature.properties ? wardLabel(feature.properties) : "Ward boundary";
-            layer.bindTooltip(label);
+            if (feature.properties) layer.bindTooltip(wardLabel(feature.properties));
           },
         }).addTo(instance);
       })
       .catch(() => undefined);
-    return () => { controller.abort(); wards?.remove(); };
+    return () => { controller.abort(); boundaries?.remove(); };
   }, [wardsUrl]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance) return;
+    pinMarker.current?.remove();
+    pinMarker.current = selectedPoint
+      ? L.circleMarker([selectedPoint.lat, selectedPoint.lng], {
+          radius: 9, color: "#fff", weight: 3, fillColor: "#0f766e", fillOpacity: 1,
+        }).addTo(instance)
+      : null;
+    return () => { pinMarker.current?.remove(); pinMarker.current = null; };
+  }, [selectedPoint]);
 
   useEffect(() => {
     const instance = map.current;
@@ -172,12 +163,12 @@ export default function TicketMap({
       {!compact && <p className="mb-3 text-sm text-slate-600">
         {located} mapped · {tickets.length - located} without coordinates
       </p>}
-      <div ref={container} className={`z-0 rounded-lg border border-slate-200 ${compact ? "h-72" : "h-[min(60vh,520px)] min-h-72"}`} />
-      {!compact && <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm capitalize text-slate-600">
+      <div ref={container} className={`z-0 rounded-lg border border-slate-300 ${compact ? "h-72" : "h-[min(60vh,520px)] min-h-72"}`} />
+      {!compact && <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-700" aria-label="Map legend">
         {Object.entries(categoryColors).map(([category, color]) => (
           <li key={category} className="flex items-center gap-2">
             <span aria-hidden className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} />
-            {category}
+            {categoryLabels[category] ?? category}
           </li>
         ))}
       </ul>}
