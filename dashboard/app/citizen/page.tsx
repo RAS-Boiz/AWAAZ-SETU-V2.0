@@ -33,7 +33,7 @@ function detectCategory(text: string): Category {
   const value = text.toLocaleLowerCase();
   const rules: [Category, string[]][] = [
     ["pothole", ["pothole", "road", "गड्ढा", "सड़क", "குழி", "சாலை", "রাস্তা", "গর্ত", "గుంత", "రోడ్డు", "ಗುಂಡಿ", "ರಸ್ತೆ", "കുഴി", "റോഡ്"]],
-    ["water", ["water", "tap", "पानी", "नल", "தண்ணீர்", "குடிநீர்", "পানি", "জল", "నీరు", "తాగునీరు", "కుళాయి", "ನೀರು", "ಕುಡಿಯುವ ನೀರು", "വെള്ളം", "കുടിവെള്ളം"]],
+    ["water", ["water", "tap", "pipe", "leak", "supply", "पानी", "नल", "தண்ணீர்", "குடிநீர்", "பைப்", "পানি", "জল", "నీరు", "తాగునీరు", "కుళాయి", "నళం", "ನೀರು", "ಕುಡಿಯುವ ನೀರು", "ಪೈಪ್", "ವಾಟರ್", "വെള്ളം", "കുടിവെള്ളം", "പൈപ്പ്", "ടാപ്പ്"]],
     ["garbage", ["garbage", "trash", "कचरा", "குப்பை", "আবর্জনা", "ময়লা", "చెత్త", "ಕಸ", "ತ್ಯಾಜ್ಯ", "മാലിന്യം", "ചവറ്"]],
     ["streetlight", ["streetlight", "street light", "light", "बत्ती", "விளக்கு", "বাতি", "వీధి దీపం", "ಬೀದಿ ದೀಪ", "തെരുവ് വിളക്ക്"]],
     ["drain", ["drain", "sewage", "नाली", "கழிவுநீர்", "নর্দমা", "మురుగు", "కాలువ", "ಚರಂಡಿ", "ಒಳಚರಂಡಿ", "ഓട", "അഴുക്കുചാൽ"]],
@@ -47,14 +47,35 @@ function normalizeAnswer(text: string): string {
 
 function isYes(text: string): boolean {
   const value = normalizeAnswer(text);
-  return /(?:^|\s)(?:yes|yeah|yep|correct|right|haan|han|ha|ji)(?:$|\s)/i.test(value)
-    || ["होय", "हो", "बरोबर", "हां", "हाँ", "जी", "ठीक है", "হ্যাঁ", "হ্যা", "ঠিক আছে", "ஆம்", "ஆமாம்", "ஆமா", "சரி", "అవును", "అవునండి", "సరే", "ಹೌದು", "ಸರಿ", "അതെ", "ശരി"].some((word) => value.includes(word));
+  if (/\b(?:not|no|never|wrong|incorrect|nahin|nahi)\b/.test(value)
+    || ["नहीं", "नही", "नाही", "गलत", "இல்லை", "இல்ல", "வேண்டாம்", "தவறு", "না", "নয়", "ভুল", "కాదు", "కాదండి", "లేదు", "వద్దు", "తప్పు", "ಇಲ್ಲ", "ಅಲ್ಲ", "ತಪ್ಪು", "ഇല്ല", "അല്ല", "തെറ്റ്"].some((word) => value.includes(word))) return false;
+  const affirmative = ["yes", "yeah", "yep", "haan", "han", "ha", "ji", "होय", "हो", "बरोबर", "हां", "हाँ", "जी", "ঠিক আছে", "হ্যাঁ", "হ্যা", "ஆம்", "ஆமாம்", "ஆமா", "சரி", "అవును", "అవునండి", "సరే", "ಹೌದು", "ಸರಿ", "അതെ", "ശരി"];
+  if (affirmative.some((word) => value === word || value.startsWith(`${word} `))) return true;
+  return ["correct", "right", "that is correct", "that is right", "it is correct", "it is right", "that's correct", "that's right", "this is correct", "ಬರೋಬ್ಬರಿ", "ശരിയാണ്"].includes(value);
 }
 
 function isNo(text: string): boolean {
   const value = normalizeAnswer(text);
-  return /(?:^|\s)(?:no|nope|wrong|incorrect|nahin|nahi)(?:$|\s)/i.test(value)
-    || ["नहीं", "नही", "नाही", "இல்லை", "இல்ல", "வேண்டாம்", "না", "নয়", "కాదు", "కాదండి", "లేదు", "వద్దు", "ಇಲ್ಲ", "ಅಲ್ಲ", "ഇല്ല", "അല്ല"].some((word) => value.includes(word));
+  if (/^(?:no\s+)?(?:.*\s)?(?:not correct|incorrect|wrong|not right|not true|not really)$/.test(value)) return true;
+  const negative = ["no", "nope", "wrong", "that's wrong", "that is wrong", "this is wrong", "it's wrong", "it is wrong", "incorrect", "not correct", "it is not correct", "it's not correct", "that is not correct", "that's not correct", "not right", "not true", "nahin", "nahi", "नहीं", "नही", "नाही", "गलत", "இல்லை", "இல்ல", "வேண்டாம்", "தவறு", "না", "নয়", "ভুল", "కాదు", "కాదండి", "లేదు", "వద్దు", "తప్పు", "ಇಲ್ಲ", "ಅಲ್ಲ", "ತಪ್ಪು", "ഇല്ല", "അല്ല", "തെറ്റ്"];
+  if (negative.includes(value)) return true;
+  return /^(?:no\s+)?(?:no one|nobody)(?:\s+(?:was|were|got))?\s+(?:injured|hurt)$/.test(value)
+    || ["no injury", "there was no injury", "ಯಾರಿಗೂ ಗಾಯವಾಗಿಲ್ಲ", "ആർക്കും പരിക്കില്ല"].includes(value);
+}
+
+function injuryAnswer(text: string): string | null {
+  const value = normalizeAnswer(text);
+  const numberWords: Record<string, string> = {
+    one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10",
+  };
+  const countMatch = value.match(/^(?:(?:yes|yeah|yep|haan|han|ಹೌದು|അതെ)\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:people|persons?|individuals?|ಜನರು|ಜನರಿಗೆ|പേർ)(?:\s+(?:(?:were|was|got|are)\s+)?(?:injured|hurt|ಗಾಯಗೊಂಡರು|പരിക്കേറ്റു))?$/i);
+  if (countMatch) {
+    const count = numberWords[countMatch[1].toLowerCase()] ?? countMatch[1];
+    return `${count} ${count === "1" ? "person" : "people"} injured`;
+  }
+  if (isYes(value)) return "yes";
+  if (isNo(value)) return "no";
+  return null;
 }
 
 export default function CitizenCall() {
@@ -128,6 +149,7 @@ export default function CitizenCall() {
     );
   };
   const injuryRef = useRef("");
+  const categoryRef = useRef<Category>("other");
   const sessionRef = useRef("");
   const languageRef = useRef<Language>(languages[0]);
   const autoDetectRef = useRef(true);
@@ -163,12 +185,16 @@ export default function CitizenCall() {
         method: "POST", headers: { ...speechHeaders, "Content-Type": "application/json" },
         body: JSON.stringify({
           language: languageRef.current.code, step: nextStep, issue: issueRef.current,
-          location: placeRef.current, injury: injuryRef.current === "" ? null : injuryRef.current === "yes",
+          location: placeRef.current, injury: injuryRef.current === "" ? null : injuryRef.current !== "no",
           citizen_text: answer,
         }),
       });
       if (!response.ok) return null;
-      const data = (await response.json()) as { reply: string; confidence: number };
+      const data = (await response.json()) as { reply: string; confidence: number; category?: Category };
+      if (nextStep === "place" && data.confidence >= 0.68 && data.category
+        && ["pothole", "water", "garbage", "streetlight", "drain", "other"].includes(data.category)) {
+        categoryRef.current = data.category;
+      }
       return data.confidence >= 0.68 && data.reply.trim() ? data.reply : null;
     } catch { return null; }
   }, []);
@@ -189,7 +215,7 @@ export default function CitizenCall() {
           session_id: sessionRef.current,
           caller_phone: "browser-demo",
           transcript,
-          category: detectCategory(issueRef.current),
+          category: detectCategory(issueRef.current) === "other" ? categoryRef.current : detectCategory(issueRef.current),
           lang: languageRef.current.code,
           place_text: placeRef.current.slice(0, 2000),
           ...positionRef.current,
@@ -230,14 +256,20 @@ export default function CitizenCall() {
       placeRef.current = answer; setPlace(answer); stepRef.current = "injury"; setStep("injury");
       void aiReply("injury", answer).then((reply) => listenRef.current(reply ?? languageRef.current.injury));
     } else if (currentStep === "injury") {
-      injuryRef.current = isYes(answer) ? "yes" : isNo(answer) ? "no" : answer;
+      const capturedInjury = injuryAnswer(answer);
+      if (!capturedInjury) {
+        void aiReply("injury", answer).then((reply) => listenRef.current(reply ?? languageRef.current.injury));
+        return;
+      }
+      injuryRef.current = capturedInjury;
       setInjury(injuryRef.current); stepRef.current = "confirm"; setStep("confirm");
-      const summary = `I understood: ${issueRef.current}. Location: ${placeRef.current}. Injury reported: ${injuryRef.current}. Is this correct?`;
+      const summary = `${issueRef.current}. ${placeRef.current}. ${injuryRef.current}.`;
       void aiReply("confirm", answer).then((reply) => listenRef.current(reply ?? `${summary} ${languageRef.current.confirm}`));
     } else if (currentStep === "confirm") {
       if (isYes(answer)) void submitRef.current();
       else if (isNo(answer)) {
         issueRef.current = ""; placeRef.current = ""; injuryRef.current = "";
+        categoryRef.current = "other";
         setIssue(""); setPlace(""); setInjury(""); stepRef.current = "issue"; setStep("issue");
         void aiReply("issue", answer).then((reply) => listenRef.current(reply ?? languageRef.current.correction));
       } else {
@@ -331,7 +363,7 @@ export default function CitizenCall() {
   const begin = () => {
     submittedRef.current = false;
     clearLocation();
-    issueRef.current = ""; placeRef.current = ""; injuryRef.current = "";
+    issueRef.current = ""; placeRef.current = ""; injuryRef.current = ""; categoryRef.current = "other";
     setIssue(""); setPlace(""); setInjury(""); setLines([]); setTicketNumber("");
     sessionRef.current = `web_${crypto.randomUUID()}`;
     stepRef.current = "issue"; setStep("issue");
