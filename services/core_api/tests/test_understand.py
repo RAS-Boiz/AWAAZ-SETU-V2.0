@@ -131,6 +131,32 @@ async def test_llm_agreeing_with_embeddings(client, sarvam):
     assert r["landmark_text"] == "MG Road bus stop"
 
 
+@pytest.mark.parametrize(
+    ("text", "llm_injury", "expected"),
+    [
+        ("सोनी वर्ल्ड सिग्नल के पास सड़क में बहुत बड़ा गड्ढा है", False, None),  # unsaid: ask
+        ("Silk Board ke paas gaddha hai, ek bike wala gir gaya", True, True),
+        ("Sony World ke paas gaddha hai, kisi ko chot nahi lagi", True, False),  # words win
+    ],
+)
+async def test_llm_saying_no_injury_does_not_skip_the_question(
+    client, sarvam, text, llm_injury, expected
+):
+    content = json.dumps(
+        {
+            "category": "pothole",
+            "injury": llm_injury,
+            "emergency": False,
+            "landmark_text": None,
+            "summary_en": "Pothole.",
+        }
+    )
+    sarvam["set"](lambda req: _reply(content))
+    r = await _understand(client, text)
+    assert r["injury"] is expected
+    assert ("injury" in r["missing_fields"]) is (expected is None)
+
+
 @pytest.mark.parametrize("failure", ["malformed", "slow", "error"])
 async def test_llm_failure_falls_back_fast(client, sarvam, failure):
     async def handler(req: httpx.Request) -> httpx.Response:
