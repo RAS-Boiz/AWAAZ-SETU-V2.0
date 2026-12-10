@@ -35,6 +35,10 @@ services:
     environment:
       # Real calls through a tunnel: VOICE_WSS_BASE=wss://<voice-tunnel>/ws docker compose up -d core_api
       VOICE_WSS_BASE: ${VOICE_WSS_BASE:-ws://localhost:8100/ws}
+      # Local-only defaults. Not in .env.local, which the production overlay also loads.
+      CORE_API_SERVICE_TOKEN: ${CORE_API_SERVICE_TOKEN:-local-dev-service-token}
+      # No SMS provider yet: show citizens their verification code on screen.
+      AUTH_OTP_ECHO: ${AUTH_OTP_ECHO:-true}
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -66,6 +70,7 @@ services:
     env_file: .env.local
     environment:
       SPEECH_AI_URL: http://speech_ai:8200
+      CORE_API_SERVICE_TOKEN: ${CORE_API_SERVICE_TOKEN:-local-dev-service-token}
     ports: ["8100:8100"]
     depends_on: [core_api, speech_ai]
 

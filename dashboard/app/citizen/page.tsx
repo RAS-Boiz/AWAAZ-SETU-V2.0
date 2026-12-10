@@ -2,7 +2,7 @@
 
 import ComplaintLocation from "./complaint-location";
 import { categoryColors, categoryLabels } from "../categories";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const SPEECH_AI_URL = process.env.NEXT_PUBLIC_SPEECH_AI_URL ?? "http://localhost:8200";
@@ -10,16 +10,17 @@ const speechHeaders: Record<string, string> = SPEECH_AI_URL === "/api/shared-spe
   ? { "X-Awaaz-Shared-Speech": "1" }
   : {};
 const languages = [
-  { code: "hi-IN", label: "हिन्दी", hello: "नमस्ते। अपनी समस्या बताइए।", place: "यह समस्या कहाँ है? कृपया जगह या नज़दीकी पहचान बताइए।", injury: "क्या इस समस्या से किसी को चोट लगी है? हाँ या नहीं बताइए।", confirm: "मैं आपकी शिकायत दोहरा रहा हूँ। क्या यह सही है? हाँ या नहीं बोलिए।", correction: "ठीक है, कृपया समस्या फिर से बताइए।", registered: (id: string) => `आपकी शिकायत दर्ज हो गई है। टिकट नंबर ${id}।`, readback: (issue: string, place: string, injury: string, id: string) => `आपकी शिकायत: ${issue}। जगह: ${place}। चोट की जानकारी: ${injury === "yes" ? "हाँ" : injury === "no" ? "नहीं" : injury}। टिकट नंबर ${id}।` },
-  { code: "en-IN", label: "English", hello: "Hello. Please describe the civic problem.", place: "Where is this problem? Tell me the area or a nearby landmark.", injury: "Has anyone been injured because of this problem? Please say yes or no.", confirm: "Here is your complaint. Is this correct? Please say yes or no.", correction: "Okay. Please describe the problem again.", registered: (id: string) => `Your complaint is registered. Ticket number ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `Your complaint is ${issue}. Location: ${place}. Injury reported: ${injury}. Ticket number ${id}.` },
-  { code: "te-IN", label: "తెలుగు", hello: "నమస్కారం. మీ సమస్యను చెప్పండి.", place: "ఈ సమస్య ఎక్కడ ఉంది? దగ్గరలోని గుర్తింపు ఉన్న ప్రదేశం చెప్పండి.", injury: "ఈ సమస్య వల్ల ఎవరికైనా గాయమైందా? అవును లేదా కాదు అని చెప్పండి.", confirm: "మీ ఫిర్యాదును మళ్లీ చెబుతున్నాను. ఇది సరైనదేనా? అవును లేదా కాదు అని చెప్పండి.", correction: "సరే. సమస్యను మళ్లీ చెప్పండి.", registered: (id: string) => `మీ ఫిర్యాదు నమోదు చేయబడింది. టికెట్ నంబర్ ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `మీ ఫిర్యాదు: ${issue}. స్థలం: ${place}. గాయం గురించి: ${injury === "yes" ? "అవును" : injury === "no" ? "కాదు" : injury}. టికెట్ నంబర్ ${id}.` },
-  { code: "ta-IN", label: "தமிழ்", hello: "வணக்கம். உங்கள் பிரச்சனையைச் சொல்லுங்கள்.", place: "இந்த பிரச்சனை எங்கே உள்ளது? அருகிலுள்ள இடத்தைச் சொல்லுங்கள்.", injury: "இந்த பிரச்சனையால் யாருக்காவது காயம் ஏற்பட்டதா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.", confirm: "உங்கள் புகாரை மீண்டும் சொல்கிறேன். இது சரியா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.", correction: "சரி. பிரச்சனையை மீண்டும் சொல்லுங்கள்.", registered: (id: string) => `உங்கள் புகார் பதிவு செய்யப்பட்டது. டிக்கெட் எண் ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `உங்கள் புகார்: ${issue}. இடம்: ${place}. காயம் குறித்த தகவல்: ${injury === "yes" ? "ஆம்" : injury === "no" ? "இல்லை" : injury}. டிக்கெட் எண் ${id}.` },
-  { code: "bn-IN", label: "বাংলা", hello: "নমস্কার। আপনার সমস্যাটি বলুন।", place: "সমস্যাটি কোথায়? কাছের কোনো পরিচিত জায়গার নাম বলুন।", injury: "এই সমস্যায় কেউ কি আহত হয়েছেন? হ্যাঁ বা না বলুন।", confirm: "আপনার অভিযোগটি আবার বলছি। এটি কি ঠিক? হ্যাঁ বা না বলুন।", correction: "ঠিক আছে। সমস্যাটি আবার বলুন।", registered: (id: string) => `আপনার অভিযোগ নথিভুক্ত হয়েছে। টিকিট নম্বর ${id}।`, readback: (issue: string, place: string, injury: string, id: string) => `আপনার অভিযোগ: ${issue}। স্থান: ${place}। আঘাতের তথ্য: ${injury === "yes" ? "হ্যাঁ" : injury === "no" ? "না" : injury}। টিকিট নম্বর ${id}।` },
-  { code: "mr-IN", label: "मराठी", hello: "नमस्कार. तुमची समस्या सांगा.", place: "ही समस्या कुठे आहे? जवळची ओळखीची जागा सांगा.", injury: "या समस्येमुळे कोणाला दुखापत झाली आहे का? हो किंवा नाही सांगा.", confirm: "तुमची तक्रार पुन्हा सांगतो. हे बरोबर आहे का? हो किंवा नाही सांगा.", correction: "ठीक आहे. समस्या पुन्हा सांगा.", registered: (id: string) => `तुमची तक्रार नोंदवली आहे. तिकीट क्रमांक ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `तुमची तक्रार: ${issue}. ठिकाण: ${place}. दुखापतीची माहिती: ${injury === "yes" ? "हो" : injury === "no" ? "नाही" : injury}. तिकीट क्रमांक ${id}.` },
+  { code: "hi-IN", verify: "आपकी शिकायत तैयार है। दर्ज करने के लिए नीचे अपना मोबाइल नंबर डालें। हम आपको एक सत्यापन कोड भेजेंगे।", label: "हिन्दी", hello: "नमस्ते। अपनी समस्या बताइए।", place: "यह समस्या कहाँ है? कृपया जगह या नज़दीकी पहचान बताइए।", injury: "क्या इस समस्या से किसी को चोट लगी है? हाँ या नहीं बताइए।", confirm: "मैं आपकी शिकायत दोहरा रहा हूँ। क्या यह सही है? हाँ या नहीं बोलिए।", correction: "ठीक है, कृपया समस्या फिर से बताइए।", registered: (id: string) => `आपकी शिकायत दर्ज हो गई है। टिकट नंबर ${id}।`, readback: (issue: string, place: string, injury: string, id: string) => `आपकी शिकायत: ${issue}। जगह: ${place}। चोट की जानकारी: ${injury === "yes" ? "हाँ" : injury === "no" ? "नहीं" : injury}। टिकट नंबर ${id}।` },
+  { code: "en-IN", verify: "Your complaint is ready. To file it, enter your mobile number below. We will send you a verification code.", label: "English", hello: "Hello. Please describe the civic problem.", place: "Where is this problem? Tell me the area or a nearby landmark.", injury: "Has anyone been injured because of this problem? Please say yes or no.", confirm: "Here is your complaint. Is this correct? Please say yes or no.", correction: "Okay. Please describe the problem again.", registered: (id: string) => `Your complaint is registered. Ticket number ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `Your complaint is ${issue}. Location: ${place}. Injury reported: ${injury}. Ticket number ${id}.` },
+  { code: "te-IN", verify: "మీ ఫిర్యాదు సిద్ధంగా ఉంది. దాన్ని నమోదు చేయడానికి కింద మీ మొబైల్ నంబర్ ఇవ్వండి. మేము మీకు ధృవీకరణ కోడ్ పంపుతాము.", label: "తెలుగు", hello: "నమస్కారం. మీ సమస్యను చెప్పండి.", place: "ఈ సమస్య ఎక్కడ ఉంది? దగ్గరలోని గుర్తింపు ఉన్న ప్రదేశం చెప్పండి.", injury: "ఈ సమస్య వల్ల ఎవరికైనా గాయమైందా? అవును లేదా కాదు అని చెప్పండి.", confirm: "మీ ఫిర్యాదును మళ్లీ చెబుతున్నాను. ఇది సరైనదేనా? అవును లేదా కాదు అని చెప్పండి.", correction: "సరే. సమస్యను మళ్లీ చెప్పండి.", registered: (id: string) => `మీ ఫిర్యాదు నమోదు చేయబడింది. టికెట్ నంబర్ ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `మీ ఫిర్యాదు: ${issue}. స్థలం: ${place}. గాయం గురించి: ${injury === "yes" ? "అవును" : injury === "no" ? "కాదు" : injury}. టికెట్ నంబర్ ${id}.` },
+  { code: "ta-IN", verify: "உங்கள் புகார் தயாராக உள்ளது. அதைப் பதிவு செய்ய, கீழே உங்கள் கைபேசி எண்ணை உள்ளிடுங்கள். உங்களுக்கு ஒரு சரிபார்ப்புக் குறியீட்டை அனுப்புவோம்.", label: "தமிழ்", hello: "வணக்கம். உங்கள் பிரச்சனையைச் சொல்லுங்கள்.", place: "இந்த பிரச்சனை எங்கே உள்ளது? அருகிலுள்ள இடத்தைச் சொல்லுங்கள்.", injury: "இந்த பிரச்சனையால் யாருக்காவது காயம் ஏற்பட்டதா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.", confirm: "உங்கள் புகாரை மீண்டும் சொல்கிறேன். இது சரியா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.", correction: "சரி. பிரச்சனையை மீண்டும் சொல்லுங்கள்.", registered: (id: string) => `உங்கள் புகார் பதிவு செய்யப்பட்டது. டிக்கெட் எண் ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `உங்கள் புகார்: ${issue}. இடம்: ${place}. காயம் குறித்த தகவல்: ${injury === "yes" ? "ஆம்" : injury === "no" ? "இல்லை" : injury}. டிக்கெட் எண் ${id}.` },
+  { code: "bn-IN", verify: "আপনার অভিযোগ তৈরি। এটি নথিভুক্ত করতে নিচে আপনার মোবাইল নম্বর লিখুন। আমরা আপনাকে একটি যাচাইকরণ কোড পাঠাব।", label: "বাংলা", hello: "নমস্কার। আপনার সমস্যাটি বলুন।", place: "সমস্যাটি কোথায়? কাছের কোনো পরিচিত জায়গার নাম বলুন।", injury: "এই সমস্যায় কেউ কি আহত হয়েছেন? হ্যাঁ বা না বলুন।", confirm: "আপনার অভিযোগটি আবার বলছি। এটি কি ঠিক? হ্যাঁ বা না বলুন।", correction: "ঠিক আছে। সমস্যাটি আবার বলুন।", registered: (id: string) => `আপনার অভিযোগ নথিভুক্ত হয়েছে। টিকিট নম্বর ${id}।`, readback: (issue: string, place: string, injury: string, id: string) => `আপনার অভিযোগ: ${issue}। স্থান: ${place}। আঘাতের তথ্য: ${injury === "yes" ? "হ্যাঁ" : injury === "no" ? "না" : injury}। টিকিট নম্বর ${id}।` },
+  { code: "mr-IN", verify: "तुमची तक्रार तयार आहे. ती नोंदवण्यासाठी खाली तुमचा मोबाईल नंबर टाका. आम्ही तुम्हाला पडताळणी कोड पाठवू.", label: "मराठी", hello: "नमस्कार. तुमची समस्या सांगा.", place: "ही समस्या कुठे आहे? जवळची ओळखीची जागा सांगा.", injury: "या समस्येमुळे कोणाला दुखापत झाली आहे का? हो किंवा नाही सांगा.", confirm: "तुमची तक्रार पुन्हा सांगतो. हे बरोबर आहे का? हो किंवा नाही सांगा.", correction: "ठीक आहे. समस्या पुन्हा सांगा.", registered: (id: string) => `तुमची तक्रार नोंदवली आहे. तिकीट क्रमांक ${id}.`, readback: (issue: string, place: string, injury: string, id: string) => `तुमची तक्रार: ${issue}. ठिकाण: ${place}. दुखापतीची माहिती: ${injury === "yes" ? "हो" : injury === "no" ? "नाही" : injury}. तिकीट क्रमांक ${id}.` },
 ];
 type Language = (typeof languages)[number];
 type Category = "pothole" | "water" | "garbage" | "streetlight" | "drain" | "other";
-type Phase = "idle" | "listening" | "transcribing" | "submitting" | "done" | "error";
+type Phase = "idle" | "listening" | "transcribing" | "verifying" | "submitting" | "done" | "error";
+type CitizenAuth = { token: string; phone: string; expiresAt: number };
 type Step = "issue" | "place" | "injury" | "confirm";
 type ChatLine = { role: "agent" | "citizen"; text: string };
 
@@ -104,11 +105,37 @@ export default function CitizenCall() {
   const autoDetectRef = useRef(true);
   const listenRef = useRef<(prompt: string) => void>(() => undefined);
   const submitRef = useRef<() => Promise<void>>(async () => undefined);
+  // Bumped to cancel queued speech and recordings when the conversation is interrupted.
+  const conversationGen = useRef(0);
+  const discardRecording = useRef(false);
+  const playingAudio = useRef<HTMLAudioElement | null>(null);
+  // Verified number for this visit: kept in memory only, never in storage.
+  const citizenAuth = useRef<CitizenAuth | null>(null);
+  const [verifiedPhone, setVerifiedPhone] = useState("");
+  const [citizenToken, setCitizenToken] = useState("");
+  const [verifyStage, setVerifyStage] = useState<"phone" | "code">("phone");
+  const [phoneInput, setPhoneInput] = useState("");
+  const [codeInput, setCodeInput] = useState("");
+  const [maskedPhone, setMaskedPhone] = useState("");
+  const [devCode, setDevCode] = useState("");
+  const [verifyError, setVerifyError] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [resendAt, setResendAt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (resendAt <= now) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendAt, now]);
 
   const speak = useCallback((text: string, after?: () => void) => {
     if (!text.trim()) { after?.(); return; }
     window.speechSynthesis.cancel();
+    playingAudio.current?.pause();
+    const gen = conversationGen.current;
     const browserVoice = () => {
+      if (gen !== conversationGen.current) return;
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = languageRef.current.code;
       utterance.rate = 0.92;
@@ -121,6 +148,8 @@ export default function CitizenCall() {
     }).then(async (response) => {
       if (!response.ok) throw new Error("Sarvam TTS unavailable");
       const audio = new Audio(URL.createObjectURL(await response.blob()));
+      if (gen !== conversationGen.current) return;
+      playingAudio.current = audio;
       audio.onended = after ?? null;
       audio.onerror = browserVoice;
       await audio.play();
@@ -143,7 +172,18 @@ export default function CitizenCall() {
     } catch { return null; }
   }, []);
 
-  const submitComplaint = useCallback(async () => {
+  // Stops agent speech, any queued listen, and an open recording (without transcribing it).
+  const haltConversation = useCallback(() => {
+    conversationGen.current++;
+    window.speechSynthesis.cancel();
+    playingAudio.current?.pause();
+    if (recorder.current?.state === "recording") {
+      discardRecording.current = true;
+      recorder.current.stop();
+    }
+  }, []);
+
+  const fileComplaint = useCallback(async (auth: CitizenAuth) => {
     locationRequest.current++;
     setLocationStatus((status) => status === "loading" ? "idle" : status);
     setPhase("submitting");
@@ -151,10 +191,14 @@ export default function CitizenCall() {
     try {
       const response = await fetch(`${API_URL}/complaints`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": `${sessionRef.current}-final` },
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": `${sessionRef.current}-final`,
+          Authorization: `Bearer ${auth.token}`,
+        },
         body: JSON.stringify({
           session_id: sessionRef.current,
-          caller_phone: "browser-demo",
+          caller_phone: "web", // the Core API files it under the verified number
           transcript,
           category: detectCategory(issueRef.current),
           lang: languageRef.current.code,
@@ -162,6 +206,13 @@ export default function CitizenCall() {
           ...positionRef.current,
         }),
       });
+      if (response.status === 401) {
+        citizenAuth.current = null; setVerifiedPhone("");
+        setVerifyStage("phone"); setCodeInput(""); setDevCode("");
+        setVerifyError("Your verification has expired. Please verify your number again.");
+        setPhase("verifying");
+        return;
+      }
       if (!response.ok) throw new Error(`API returned ${response.status}`);
       const result = (await response.json()) as { ticket_number: string; ticket_id: string };
       setTicketNumber(result.ticket_number);
@@ -177,6 +228,62 @@ export default function CitizenCall() {
       setLines((old) => [...old, { role: "agent", text: problem }]);
     }
   }, [speak]);
+
+  // The citizen confirmed: file now if their number is verified, otherwise verify first.
+  const submitComplaint = useCallback(async () => {
+    haltConversation();
+    const auth = citizenAuth.current;
+    if (auth && auth.expiresAt - Date.now() > 60_000) { await fileComplaint(auth); return; }
+    citizenAuth.current = null; setVerifiedPhone("");
+    setVerifyError(""); setCodeInput(""); setDevCode("");
+    setVerifyStage("phone");
+    setPhase("verifying");
+    const prompt = languageRef.current.verify;
+    setLines((old) => [...old, { role: "agent", text: prompt }]);
+    speak(prompt);
+  }, [fileComplaint, haltConversation, speak]);
+
+  const apiError = async (response: Response) => {
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body.detail === "string") return `${body.detail}.`;
+    } catch { /* fall through */ }
+    return `Something went wrong (error ${response.status}). Please try again.`;
+  };
+
+  const sendCode = async () => {
+    setVerifyBusy(true); setVerifyError("");
+    try {
+      const response = await fetch(`${API_URL}/auth/citizen/otp`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: phoneInput, language: languageRef.current.code }),
+      });
+      if (!response.ok) { setVerifyError(await apiError(response)); return; }
+      const sent = (await response.json()) as { phone: string; resend_after_s: number; dev_code: string | null };
+      setMaskedPhone(sent.phone); setDevCode(sent.dev_code ?? ""); setCodeInput("");
+      setResendAt(Date.now() + sent.resend_after_s * 1000); setNow(Date.now());
+      setVerifyStage("code");
+    } catch {
+      setVerifyError("Could not reach the service. Check your connection and try again.");
+    } finally { setVerifyBusy(false); }
+  };
+
+  const verifyAndFile = async () => {
+    setVerifyBusy(true); setVerifyError("");
+    try {
+      const response = await fetch(`${API_URL}/auth/citizen/verify`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: phoneInput, code: codeInput }),
+      });
+      if (!response.ok) { setVerifyError(await apiError(response)); return; }
+      const verified = (await response.json()) as { token: string; phone: string; expires_in_s: number };
+      const auth = { token: verified.token, phone: verified.phone, expiresAt: Date.now() + verified.expires_in_s * 1000 };
+      citizenAuth.current = auth; setVerifiedPhone(verified.phone); setCitizenToken(auth.token); setDevCode("");
+      await fileComplaint(auth);
+    } catch {
+      setVerifyError("Could not reach the service. Check your connection and try again.");
+    } finally { setVerifyBusy(false); }
+  };
 
   const detectedLanguage = (code: string | undefined): Language | undefined => {
     if (!code) return undefined;
@@ -214,7 +321,9 @@ export default function CitizenCall() {
 
   const listen = useCallback((prompt: string) => {
     setPhase("listening"); setMessage(prompt); setLines((old) => [...old, { role: "agent", text: prompt }]);
+    const gen = conversationGen.current;
     const startRecording = async () => {
+      if (gen !== conversationGen.current) return;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         activeStream.current = stream;
@@ -245,6 +354,7 @@ export default function CitizenCall() {
           window.clearTimeout(timer);
           stream.getTracks().forEach((track) => track.stop()); activeStream.current = null;
           await context.close();
+          if (discardRecording.current) { discardRecording.current = false; return; }
           const blob = new Blob(chunks, { type: recorderInstance.mimeType || "audio/webm" });
           if (!hasSpeech || blob.size < 1200) { setPhase("error"); setMessage("I didn’t hear speech. Tap Continue and try again, speaking closer to the microphone."); return; }
           setPhase("transcribing"); setMessage("I heard you. Transcribing your answer…");
@@ -305,8 +415,8 @@ export default function CitizenCall() {
 
   const reset = () => {
     clearLocation();
-    stopRecording.current?.(); activeStream.current?.getTracks().forEach((track) => track.stop());
-    window.speechSynthesis.cancel();
+    haltConversation();
+    setVerifyError(""); setVerifyStage("phone"); setCodeInput(""); setDevCode("");
     autoDetectRef.current = true;
     setAutoDetectLanguage(true);
     languageRef.current = languages[0];
@@ -408,7 +518,55 @@ export default function CitizenCall() {
                 <p className="mt-2 text-slate-700">Your ticket number is</p>
                 <p className="mt-1 font-mono text-3xl font-bold tracking-wider text-navy-950">{ticketNumber}</p>
                 <p className="mt-2 text-sm text-slate-700">Please note this number. You will need it to follow up on your complaint.</p>
+                {verifiedPhone && <p className="mt-1 text-sm text-slate-700">Filed with mobile number {verifiedPhone}.</p>}
               </div>
+            )}
+
+            {phase === "verifying" && (
+              <section aria-labelledby="verify-heading" className="mb-5 rounded-md border-2 border-navy-200 bg-navy-50 p-5">
+                <h3 id="verify-heading" className="text-lg font-semibold text-navy-950">Verify your mobile number to file</h3>
+                <p className="mt-1 text-sm text-slate-700">We will send a 6-digit code by SMS. Your number is stored with your complaint so the department can follow up with you.</p>
+                {verifyError && <p role="alert" className="mt-3 border-l-4 border-rose-700 bg-rose-50 px-3 py-2 text-sm text-rose-900">{verifyError}</p>}
+                {verifyStage === "phone" ? (
+                  <form className="mt-4" onSubmit={(event) => { event.preventDefault(); void sendCode(); }}>
+                    <label htmlFor="citizen-phone" className="block font-semibold text-slate-900">Mobile number</label>
+                    <div className="mt-1 flex max-w-sm">
+                      <span aria-hidden className="inline-flex items-center rounded-l-md border-2 border-r-0 border-slate-400 bg-slate-100 px-3 font-semibold text-slate-700">+91</span>
+                      <input id="citizen-phone" type="tel" inputMode="numeric" autoComplete="tel-national" required maxLength={16} autoFocus
+                        value={phoneInput} onChange={(event) => setPhoneInput(event.target.value)} placeholder="98450 12345"
+                        className="w-full min-w-0 rounded-r-md border-2 border-slate-400 bg-white px-3 py-2.5 text-lg tracking-wide" />
+                    </div>
+                    <button type="submit" disabled={verifyBusy || phoneInput.replace(/\D/g, "").length < 10} className={`${primaryButton} mt-4`}>
+                      {verifyBusy ? "Sending code…" : "Send code"}
+                    </button>
+                  </form>
+                ) : (
+                  <form className="mt-4" onSubmit={(event) => { event.preventDefault(); void verifyAndFile(); }}>
+                    <p className="text-sm text-slate-800">
+                      We sent a code to <strong>{maskedPhone}</strong>.{" "}
+                      <button type="button" onClick={() => { setVerifyStage("phone"); setVerifyError(""); setDevCode(""); }} className="font-semibold text-navy-700 underline underline-offset-4">Change number</button>
+                    </p>
+                    {devCode && (
+                      <p className="mt-3 rounded border border-dashed border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                        <strong>Test mode:</strong> no SMS is sent. Your code is <span className="font-mono font-bold tracking-wider">{devCode}</span>.
+                      </p>
+                    )}
+                    <label htmlFor="citizen-code" className="mt-4 block font-semibold text-slate-900">6-digit code</label>
+                    <input id="citizen-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} required autoFocus
+                      value={codeInput} onChange={(event) => setCodeInput(event.target.value.replace(/\D/g, ""))}
+                      className="mt-1 w-44 rounded-md border-2 border-slate-400 bg-white px-3 py-2.5 text-center font-mono text-2xl tracking-[0.4em]" />
+                    <div className="mt-4 flex flex-wrap items-center gap-4">
+                      <button type="submit" disabled={verifyBusy || codeInput.length !== 6} className={primaryButton}>
+                        {verifyBusy ? "Checking…" : "Verify and file complaint"}
+                      </button>
+                      <button type="button" disabled={verifyBusy || resendAt > now} onClick={() => void sendCode()}
+                        className="font-semibold text-navy-700 underline underline-offset-4 disabled:cursor-not-allowed disabled:text-slate-500 disabled:no-underline">
+                        {resendAt > now ? `Resend code in ${Math.ceil((resendAt - now) / 1000)} s` : "Resend code"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </section>
             )}
 
             <div className="flex flex-wrap items-center gap-3">
@@ -417,6 +575,7 @@ export default function CitizenCall() {
               {step === "confirm" && phase === "listening" && <button onClick={() => void submitComplaint()} className={primaryButton}>Confirm and register</button>}
               {phase === "submitting" && <button disabled className={primaryButton}>Registering complaint…</button>}
               {phase === "listening" && <button onClick={() => stopRecording.current?.()} className={secondaryButton}>Stop listening</button>}
+              {phase === "verifying" && <button onClick={reset} className={secondaryButton}>Cancel report</button>}
               {phase === "done" && <>
                 <button onClick={() => speak(languageRef.current.readback(issueRef.current, placeRef.current, injuryRef.current, ticketNumber))} className={secondaryButton}>Repeat complaint aloud</button>
                 <button onClick={reset} className={secondaryButton}>Start another report</button>
@@ -424,7 +583,7 @@ export default function CitizenCall() {
             </div>
 
             {phase === "done" && ticketId && (
-              <ComplaintLocation key={ticketId} apiUrl={API_URL} ticketId={ticketId} />
+              <ComplaintLocation key={ticketId} apiUrl={API_URL} ticketId={ticketId} token={citizenToken} />
             )}
 
             {phase !== "idle" && <div className="mt-6 border-t border-slate-200 pt-5">
@@ -500,7 +659,7 @@ export default function CitizenCall() {
                 "Describe the problem in your own words.",
                 "Say where it is, with an area or a nearby landmark.",
                 "Tell us whether anyone has been hurt.",
-                "Hear your complaint read back, confirm it, and get a ticket number.",
+                "Hear your complaint read back, confirm it with a code sent to your mobile, and get a ticket number.",
               ].map((text, index) => (
                 <li key={text} className="flex gap-3 text-slate-800">
                   <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-navy-800 text-xs font-bold text-white">{index + 1}</span>
@@ -513,7 +672,8 @@ export default function CitizenCall() {
             <h2 className="mb-2 text-base font-semibold text-navy-950">Your privacy</h2>
             <p className="leading-relaxed text-slate-700">
               Your voice is recorded only while you answer each question, and is sent to the speech service to be
-              turned into text. Your complaint is filed only after you confirm it.
+              turned into text. Your complaint is filed only after you confirm it and verify your mobile number,
+              which is stored with the complaint so the department can follow up with you.
             </p>
           </section>
         </aside>

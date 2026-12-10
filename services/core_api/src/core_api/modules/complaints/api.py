@@ -11,6 +11,7 @@ from awaaz_contracts.events import EventEnvelope, EventType
 from awaaz_contracts.models import ComplaintCreated, CreateComplaint, LocationSource
 from core_api.db.models import CallSession, Complaint, IdempotencyKey, Outbox, Ticket
 from core_api.db.session import get_session
+from core_api.modules.auth.deps import Reporter, current_reporter
 
 router = APIRouter(tags=["complaints"])
 
@@ -27,8 +28,16 @@ async def _stored_response(db: AsyncSession, key: str) -> ComplaintCreated | Non
 async def create_complaint(
     body: CreateComplaint,
     idempotency_key: IdemKey,
+    reporter: Reporter = Depends(current_reporter),
     db: AsyncSession = Depends(get_session),
 ) -> ComplaintCreated:
+    caller_phone = body.caller_phone
+    if reporter.kind == "citizen" and reporter.phone:
+        # A web complaint is filed under the number the citizen verified, whatever the body
+        # says, and its retry key is scoped to that number.
+        caller_phone = reporter.phone
+        idempotency_key = f"citizen:{reporter.phone}:{idempotency_key}"
+
     if (cached := await _stored_response(db, idempotency_key)) is not None:
         return cached  # retry -> same answer
 
@@ -42,8 +51,7 @@ async def create_complaint(
             if body.lat is not None and body.lng is not None:
                 location = func.ST_GeogFromText(f"SRID=4326;POINT({body.lng} {body.lat})")
 
-            caller_phone = body.caller_phone
-            if caller_phone in ("", "unknown"):
+            if reporter.kind == "service" and caller_phone in ("", "unknown"):
                 # Vobiz's stream doesn't carry the caller; the answer URL stored it on the session.
                 call = await db.get(CallSession, body.session_id)
                 caller_phone = (call.caller_phone if call else None) or caller_phone
