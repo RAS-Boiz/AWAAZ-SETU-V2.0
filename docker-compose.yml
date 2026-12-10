@@ -32,6 +32,9 @@ services:
     restart: unless-stopped
     build: { context: ., dockerfile: services/core_api/Dockerfile }
     env_file: .env.local
+    environment:
+      # Real calls through a tunnel: VOICE_WSS_BASE=wss://<voice-tunnel>/ws docker compose up -d core_api
+      VOICE_WSS_BASE: ${VOICE_WSS_BASE:-ws://localhost:8100/ws}
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }

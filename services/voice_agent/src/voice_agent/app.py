@@ -27,8 +27,8 @@ log = logging.getLogger("voice_agent")
 app = FastAPI(title="Awaaz Setu voice agent")
 
 GREETING = (Path(__file__).parent / "assets" / "greeting.raw").read_bytes()
-# 8 kHz x 16-bit mono = 16 000 bytes/s. 3200 bytes = 200 ms; keep chunks a multiple of
-# 320 bytes (20 ms). Confirm the exact format in Exotel's AgentStream docs for your account.
+# 8 kHz x 16-bit mono = 16 000 bytes/s. 3200 bytes = 200 ms. Exotel requires every chunk
+# we send to be a multiple of 320 bytes and at least 3.2 KB, otherwise audio can gap.
 CHUNK = 3200
 
 # Tests swap this for an httpx.MockTransport.
@@ -45,7 +45,13 @@ def media_message(stream_sid: str | None, audio: bytes) -> str:
     )
 
 
+def pad_to_chunk(audio: bytes) -> bytes:
+    """Pads with silence so the last chunk is a full CHUNK too (any recording length works)."""
+    return audio + b"\x00" * (-len(audio) % CHUNK)
+
+
 async def play(ws: WebSocket, stream_sid: str | None, audio: bytes) -> None:
+    audio = pad_to_chunk(audio)
     for i in range(0, len(audio), CHUNK):
         await ws.send_text(media_message(stream_sid, audio[i : i + CHUNK]))
 

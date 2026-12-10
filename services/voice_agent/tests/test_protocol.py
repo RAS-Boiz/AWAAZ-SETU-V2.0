@@ -71,4 +71,12 @@ async def test_fake_call_gets_greeting(running_voice_agent, mock_core_api):
 
 async def test_greeting_chunks_are_20ms_aligned():
     assert agent.CHUNK % 320 == 0
+    assert agent.CHUNK >= 3200  # Exotel's minimum chunk size
     assert len(agent.GREETING) % 2 == 0  # whole 16-bit samples
+
+
+@pytest.mark.parametrize("n", [0, 1, 999, 3200, 3201, 20160])
+def test_pad_to_chunk_makes_every_chunk_full(n):
+    padded = agent.pad_to_chunk(b"\x01" * n)
+    assert len(padded) % agent.CHUNK == 0
+    assert padded[:n] == b"\x01" * n and set(padded[n:]) <= {0}
