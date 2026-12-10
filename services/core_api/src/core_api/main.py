@@ -17,6 +17,7 @@ from core_api.modules.routing.rules import seed_rules
 from core_api.modules.telephony.api import router as telephony_router
 from core_api.modules.tickets.api import router as tickets_router
 from core_api.modules.understanding.api import router as understanding_router
+from core_api.modules.wards import router as wards_router
 from core_api.settings import settings
 
 logging.basicConfig(
@@ -63,6 +64,7 @@ app.include_router(tickets_router)
 app.include_router(understanding_router)
 app.include_router(geo_router)
 app.include_router(recordings_router)
+app.include_router(wards_router)
 
 
 @app.get("/healthz")

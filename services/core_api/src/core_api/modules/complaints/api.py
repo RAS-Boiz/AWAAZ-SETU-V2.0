@@ -216,7 +216,10 @@ async def create_complaint(
                 lang=body.lang,
                 location_text=(body.landmark_text or body.place_text or "").strip() or None,
                 location=_point(body.lat, body.lng) if gps else None,  # type: ignore[arg-type]
-                location_source=LocationSource.GPS if gps else LocationSource.NONE,
+                location_source=(body.location_source or LocationSource.GPS)
+                if gps
+                else LocationSource.NONE,
+                location_accuracy_m=body.accuracy_m if gps else None,
                 injury=body.injury,
                 emergency=body.emergency,
                 summary_en=body.summary_en or None,

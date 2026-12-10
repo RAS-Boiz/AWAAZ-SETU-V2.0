@@ -12,7 +12,7 @@ a broken streetlight or a blocked drain. The agent asks what happened, where it 
 anyone was hurt. It reads the complaint back, and files a ticket only after the citizen
 confirms. Officers see every ticket as it arrives, in a table and on a map.
 
-- **Six languages on the web:** हिन्दी, English, తెలుగు, தமிழ், বাংলা, मराठी. The page can detect
+- **Eight languages on the web:** हिन्दी, English, తెలుగు, தமிழ், বাংলা, मराठी, ಕನ್ನಡ, മലയാളം. The page can detect
   the language from the citizen's first answer.
 - **Phone calls** through Exotel or Vobiz, with a keypad confirmation (press 1 to register,
   2 to cancel).

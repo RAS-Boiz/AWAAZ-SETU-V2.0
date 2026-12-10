@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import type { TicketLocation } from "./ticket-map";
 import { categoryColors, categoryLabels, statusStyle } from "./categories";
 import OfficerSignIn, { type Officer } from "./officer-sign-in";
+import { wardStatusLabel } from "./ward-label";
 
 const TicketMap = dynamic(() => import("./ticket-map"), {
   ssr: false,
@@ -27,6 +28,8 @@ export default function Home() {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"table" | "map">("table");
+  const [areaFilter, setAreaFilter] = useState("");
+  const [wardNumber, setWardNumber] = useState("");
 
   useEffect(() => {
     fetch(`${API_URL}/auth/officer/me`, { credentials: "include" })
@@ -47,8 +50,15 @@ export default function Home() {
 
   useEffect(() => {
     if (!officer) return;
+    const controller = new AbortController();
+    const filters = new URLSearchParams();
+    if (areaFilter === "verification") filters.set("ward_status", "verification_needed");
+    else if (areaFilter) {
+      filters.set("corporation", areaFilter);
+      if (Number(wardNumber) > 0) filters.set("ward_number", wardNumber);
+    }
     const load = () =>
-      fetch(`${API_URL}/tickets`, { credentials: "include" })
+      fetch(`${API_URL}/tickets?${filters}`, { credentials: "include", signal: controller.signal })
         .then((r) => {
           if (r.status === 401) {
             setOfficer(null);
@@ -65,11 +75,14 @@ export default function Home() {
           );
           setError(null);
         })
-        .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+        .catch((e: unknown) => {
+          if (controller.signal.aborted || (e instanceof Error && e.message === "signed out")) return;
+          setError(e instanceof Error ? e.message : String(e));
+        });
     load();
     const t = setInterval(load, POLL_MS);
-    return () => clearInterval(t);
-  }, [officer]);
+    return () => { controller.abort(); clearInterval(t); };
+  }, [officer, areaFilter, wardNumber]);
 
   if (officer === undefined) {
     return <main className="mx-auto max-w-6xl px-4 py-16 text-center text-slate-600 sm:px-6"><p role="status">Checking your sign-in…</p></main>;
@@ -127,6 +140,20 @@ export default function Home() {
         ))}
       </dl>
 
+      <div className="mb-4 flex flex-wrap gap-3 text-sm">
+        <label className="flex items-center gap-2">
+          Jurisdiction
+          <select value={areaFilter} onChange={(event) => { setAreaFilter(event.target.value); setWardNumber(""); }} className="rounded-md border border-slate-300 px-2 py-1">
+            <option value="">All complaints</option>
+            <option value="verification">Ward verification needed</option>
+            {["Central", "East", "North", "South", "West"].map((corporation) => <option key={corporation} value={corporation}>Bengaluru {corporation}</option>)}
+          </select>
+        </label>
+        {areaFilter && areaFilter !== "verification" && <label className="flex items-center gap-2">Ward number
+          <input type="number" min="1" step="1" value={wardNumber} onChange={(event) => setWardNumber(event.target.value)} className="w-24 rounded-md border border-slate-300 px-2 py-1" />
+        </label>}
+      </div>
+
       <section className="rounded-md border border-slate-200 bg-white shadow-sm" aria-labelledby="tickets-heading">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <h2 id="tickets-heading" className="text-lg font-semibold text-navy-950">All tickets</h2>
@@ -140,7 +167,7 @@ export default function Home() {
             ))}
           </div>
         </div>
-        {view === "map" ? <div className="p-4"><TicketMap tickets={tickets} /></div> : <div className="overflow-x-auto"><table className="w-full border-collapse text-left text-sm">
+        {view === "map" ? <div className="p-4"><TicketMap tickets={tickets} wardsUrl={`${API_URL}/wards`} /></div> : <div className="overflow-x-auto"><table className="w-full border-collapse text-left text-sm">
           <thead className="border-b-2 border-navy-800 bg-navy-50 text-navy-950">
             <tr>
               <th scope="col" className="px-4 py-3 font-semibold">Ticket no.</th>
@@ -177,6 +204,7 @@ export default function Home() {
                   <td className="px-4 py-3">
                     {t.place_text || (t.lat != null && t.lng != null ? "Device location" : <span className="text-slate-500">Not located</span>)}
                     {t.location_source === "geocoded" && <span className="block text-xs text-slate-500">Approximate area</span>}
+                    <span className="block text-xs text-slate-500">{wardStatusLabel(t.ward, t.suggested_wards)}</span>
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">{t.reporter_count}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-700">{new Date(t.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</td>
