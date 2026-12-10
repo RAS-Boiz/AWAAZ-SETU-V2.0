@@ -74,6 +74,20 @@ def fake_transcribe(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return replies
 
 
+@pytest.fixture
+def played(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    """Records every prompt the agent plays to the caller (and still sends it)."""
+    clips: list[bytes] = []
+    original = agent.play
+
+    async def record(ws: Any, stream_sid: Any, audio: bytes, provider: Any = None) -> None:
+        clips.append(audio)
+        await original(ws, stream_sid, audio, provider or TelephonyProvider.EXOTEL)
+
+    monkeypatch.setattr(agent, "play", record)
+    return clips
+
+
 async def _intake_call(url: str, digit: str) -> None:
     """Start a call, speak one utterance (followed by silence), press `digit`, hang up."""
     async with websockets.connect(url) as ws:
@@ -111,7 +125,7 @@ async def test_fake_call_gets_greeting(running_voice_agent, mock_core_api, fake_
 
 
 async def test_confirmed_intake_files_one_complaint(
-    running_voice_agent, mock_core_api, fake_transcribe
+    running_voice_agent, mock_core_api, fake_transcribe, played
 ):
     fake_transcribe.append("There is a big pothole near the bus stop")
     url = f"ws://127.0.0.1:{running_voice_agent}/ws?session=s1&mode=intake"
@@ -124,14 +138,35 @@ async def test_confirmed_intake_files_one_complaint(
     body = json.loads(req.content)
     assert body["session_id"] == "s1" and body["category"] == "pothole"
     assert "pothole near the bus stop" in body["transcript"]
+    # The caller is told how to confirm, then hears that the ticket was registered.
+    assert played == [agent.GREETING, agent.CONFIRM_PROMPT, agent.FILED_PROMPT]
 
 
-async def test_cancelled_intake_files_nothing(running_voice_agent, mock_core_api, fake_transcribe):
+async def test_cancelled_intake_files_nothing(
+    running_voice_agent, mock_core_api, fake_transcribe, played
+):
     fake_transcribe.append("There is a big pothole near the bus stop")
     url = f"ws://127.0.0.1:{running_voice_agent}/ws?session=s2&mode=intake"
     await _intake_call(url, digit="2")
     await _wait_for(mock_core_api, timeout=0.5)
     assert mock_core_api == []
+    assert played == [agent.GREETING, agent.CONFIRM_PROMPT, agent.CANCELLED_PROMPT]
+
+
+async def test_keypad_before_speaking_plays_no_prompt(
+    running_voice_agent, mock_core_api, fake_transcribe, played
+):
+    # Nothing was recognised, so 1 or 2 has nothing to confirm or cancel.
+    url = f"ws://127.0.0.1:{running_voice_agent}/ws?session=s3&mode=intake"
+    await _intake_call(url, digit="2")
+    await _wait_for(mock_core_api, timeout=0.5)
+    assert mock_core_api == []
+    assert played == [agent.GREETING]
+
+
+def test_prompts_are_whole_samples():
+    for clip in (agent.WELCOME, agent.CONFIRM_PROMPT, agent.FILED_PROMPT, agent.CANCELLED_PROMPT):
+        assert len(clip) > 16000 and len(clip) % 2 == 0  # > 1 s of 16-bit audio
 
 
 async def test_greeting_chunks_are_20ms_aligned():
@@ -155,7 +190,7 @@ async def test_fake_vobiz_call_gets_greeting(running_voice_agent, mock_core_api,
 
 
 async def test_confirmed_vobiz_intake_files_one_complaint(
-    running_voice_agent, mock_core_api, fake_transcribe
+    running_voice_agent, mock_core_api, fake_transcribe, played
 ):
     """Vobiz: 20 ms frames, camelCase IDs, no stop event (the socket just closes)."""
     fake_transcribe.append("There is a big pothole near the bus stop")
@@ -174,6 +209,7 @@ async def test_confirmed_vobiz_intake_files_one_complaint(
     assert len(mock_core_api) == 1
     assert mock_core_api[0].headers["Idempotency-Key"] == "v2-final"
     assert json.loads(mock_core_api[0].content)["category"] == "pothole"
+    assert played[:2] == [agent.GREETING, agent.CONFIRM_PROMPT]
 
 
 def test_vobiz_play_audio_message_shape():

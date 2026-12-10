@@ -66,6 +66,7 @@ services:
     stop_grace_period: 10m # let live calls finish during deploys
 
   # Internal only (no Caddy route). The model downloads into whisper_models on first use.
+  # Callers must send SPEECH_TEAM_TOKEN: the voice agent (from .env) and the dashboard proxy.
   speech_ai:
     image: ${IMAGE_REPO}/awaaz-speech_ai:staging
     environment:
@@ -73,11 +74,19 @@ services:
       MODEL_DEVICE: cpu
       COMPUTE_TYPE: int8
       MODEL_CACHE: /models
+      SPEECH_TEAM_TOKEN: ${SPEECH_TEAM_TOKEN:?set SPEECH_TEAM_TOKEN in .env}
+      SPEECH_REQUIRE_TEAM_TOKEN: "true"
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
     volumes: [whisper_models:/models]
     restart: unless-stopped
 
   dashboard:
     image: ${IMAGE_REPO}/awaaz-dashboard:staging
+    environment:
+      # Server-side proxy for the citizen page: /api/shared-speech/* -> speech_ai.
+      SHARED_SPEECH_URL: http://speech_ai:8200/
+      SPEECH_TEAM_TOKEN: ${SPEECH_TEAM_TOKEN:?set SPEECH_TEAM_TOKEN in .env}
+    depends_on: [speech_ai]
     restart: unless-stopped
 
 volumes: { pgdata: {}, redisdata: {}, temporaldata: {}, caddy_data: {}, whisper_models: {} }
