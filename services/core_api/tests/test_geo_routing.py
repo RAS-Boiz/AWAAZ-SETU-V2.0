@@ -118,3 +118,12 @@ async def test_ward_specific_rule_wins(sessionmaker):
     assert special.deadline(datetime(2026, 1, 1, tzinfo=UTC), False) - datetime(
         2026, 1, 1, tzinfo=UTC
     ) == timedelta(days=4)
+
+
+async def test_index_loads_on_a_freshly_booted_machine(client, monkeypatch):
+    """Regression: monotonic() starts near 0 after boot (CI runners, a restarted server)."""
+    from core_api.modules.geo import service
+
+    service.index.invalidate()
+    monkeypatch.setattr(service.time, "monotonic", lambda: 12.0)  # booted 12 s ago
+    assert len((await client.get("/landmarks")).json()) >= 30

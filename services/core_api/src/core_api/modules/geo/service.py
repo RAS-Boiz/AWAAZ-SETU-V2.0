@@ -62,13 +62,14 @@ class LandmarkIndex:
 
     def __init__(self) -> None:
         self._by_city: dict[str, list[CachedLandmark]] = {}
-        self._loaded_at = 0.0
+        self._loaded_at: float | None = None  # None = never loaded / invalidated
 
     def invalidate(self) -> None:
-        self._loaded_at = 0.0
+        self._loaded_at = None
 
     async def landmarks(self, db: AsyncSession, city_id: str) -> list[CachedLandmark]:
-        if time.monotonic() - self._loaded_at > CACHE_SECONDS:
+        # monotonic() counts from boot, so "0" is not "long ago" on a fresh machine.
+        if self._loaded_at is None or time.monotonic() - self._loaded_at > CACHE_SECONDS:
             point = func.geometry(Landmark.location)
             rows = await db.execute(
                 select(Landmark, func.ST_Y(point), func.ST_X(point)).order_by(Landmark.id)
