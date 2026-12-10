@@ -1,1 +1,5 @@
-"""Awaaz Setu contracts: the single source of truth for every shape that crosses services."""
+"""Awaaz Setu contracts: shared schemas and provider boundaries."""
+
+from awaaz_contracts.provider_settings import ProviderSettings
+
+__all__ = ["ProviderSettings"]

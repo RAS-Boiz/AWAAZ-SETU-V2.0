@@ -60,10 +60,24 @@ services:
   voice_agent:
     <<: *py
     image: ${IMAGE_REPO}/awaaz-voice_agent:staging
+    environment:
+      SPEECH_AI_URL: http://speech_ai:8200
+    depends_on: [speech_ai]
     stop_grace_period: 10m # let live calls finish during deploys
+
+  # Internal only (no Caddy route). The model downloads into whisper_models on first use.
+  speech_ai:
+    image: ${IMAGE_REPO}/awaaz-speech_ai:staging
+    environment:
+      MODEL_NAME: ${WHISPER_MODEL:-base}
+      MODEL_DEVICE: cpu
+      COMPUTE_TYPE: int8
+      MODEL_CACHE: /models
+    volumes: [whisper_models:/models]
+    restart: unless-stopped
 
   dashboard:
     image: ${IMAGE_REPO}/awaaz-dashboard:staging
     restart: unless-stopped
 
-volumes: { pgdata: {}, redisdata: {}, temporaldata: {}, caddy_data: {} }
+volumes: { pgdata: {}, redisdata: {}, temporaldata: {}, caddy_data: {}, whisper_models: {} }

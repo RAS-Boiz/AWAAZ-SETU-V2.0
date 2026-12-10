@@ -58,7 +58,7 @@ jobs:
           owner=$(echo "$REGISTRY" | tr '[:upper:]' '[:lower:]')
           # Links each package to this repo, so GITHUB_TOKEN may create and push it.
           src="org.opencontainers.image.source=https://github.com/${{ github.repository }}"
-          for svc in core_api workers voice_agent; do
+          for svc in core_api workers voice_agent speech_ai; do
             docker build -f services/$svc/Dockerfile --label "$src" \
               -t $owner/awaaz-$svc:$TAG -t $owner/awaaz-$svc:staging .
             docker push --all-tags $owner/awaaz-$svc

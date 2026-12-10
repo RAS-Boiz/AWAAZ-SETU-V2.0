@@ -5,6 +5,7 @@ description = "Awaaz Setu workers: Temporal workflows, activities and event cons
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "awaaz-contracts",
+    "asyncpg>=0.30",
     "temporalio>=1.9",
     "redis>=5.2",
     "pydantic-settings>=2.6",

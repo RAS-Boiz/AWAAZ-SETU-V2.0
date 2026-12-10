@@ -1,0 +1,15 @@
+{$APP_DOMAIN} {
+	reverse_proxy dashboard:3000
+}
+
+{$API_DOMAIN} {
+	reverse_proxy core_api:8000
+}
+
+{$SPEECH_DOMAIN} {
+	reverse_proxy speech_ai:8200
+}
+
+{$VOICE_DOMAIN} {
+	reverse_proxy voice_agent:8100
+}
