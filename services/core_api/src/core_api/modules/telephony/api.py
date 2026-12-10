@@ -81,9 +81,11 @@ async def call_status(request: Request) -> dict[str, bool]:
     """Exotel Passthru / Vobiz hangup callback. Week 1: log only; week 7 turns these into events."""
     params = await _params(request)
     log.info(
-        "call status: call_sid=%s status=%s keys=%s",
+        "call status: call_sid=%s status=%s hangup=%s by=%s duration=%s",
         params.get("CallSid") or params.get("CallUUID"),
-        params.get("Status") or params.get("CallStatus") or params.get("HangupCause"),
-        sorted(params),
+        params.get("Status") or params.get("CallStatus"),
+        params.get("HangupCauseName") or params.get("HangupCause"),
+        params.get("HangupSource"),
+        params.get("Duration"),
     )
     return {"ok": True}
