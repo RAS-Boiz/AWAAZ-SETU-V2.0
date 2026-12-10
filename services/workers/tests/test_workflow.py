@@ -1,5 +1,6 @@
 import uuid
 
+from temporalio import activity
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -9,12 +10,24 @@ from workers.workflows.ticket_lifecycle import TicketLifecycle
 
 
 async def test_ticket_lifecycle_runs():
+    calls = []
+
+    @activity.defn(name="geocode_ticket_location")
+    async def geocode_ticket_location(ticket_id: str) -> None:
+        calls.append(ticket_id)
+
     async with await WorkflowEnvironment.start_time_skipping() as env:
-        async with Worker(env.client, task_queue="t", workflows=[TicketLifecycle]):
+        async with Worker(
+            env.client,
+            task_queue="t",
+            workflows=[TicketLifecycle],
+            activities=[geocode_ticket_location],
+        ):
             result = await env.client.execute_workflow(
                 TicketLifecycle.run, "abc", id="ticket-abc", task_queue="t"
             )
             assert result == "created"
+            assert calls == ["abc"]
 
 
 async def test_duplicate_event_starts_one_workflow(monkeypatch):

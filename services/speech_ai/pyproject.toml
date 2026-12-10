@@ -8,6 +8,8 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
     "faster-whisper>=1.1,<2",
+    "av>=18,<19",
+    "httpx>=0.28",
     "python-multipart>=0.0.18",
     "pydantic-settings>=2.6",
 ]
