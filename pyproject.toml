@@ -71,4 +71,5 @@ testpaths = [
     "services/core_api/tests",
     "services/workers/tests",
     "services/voice_agent/tests",
+    "services/speech_ai/tests",
 ]
