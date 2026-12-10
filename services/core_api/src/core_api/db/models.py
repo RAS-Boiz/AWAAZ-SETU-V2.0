@@ -2,8 +2,20 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Sequence, String, Text, func
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Sequence,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import UserDefinedType
 
@@ -20,6 +32,8 @@ class Base(DeclarativeBase):
 
 
 ticket_seq = Sequence("ticket_number_seq", start=1001)
+
+EMBEDDING_DIM = 384  # paraphrase-multilingual-MiniLM-L12-v2
 
 
 class CallSession(Base):
@@ -42,11 +56,24 @@ class Ticket(Base):
     number: Mapped[int] = mapped_column(
         Integer, server_default=ticket_seq.next_value(), unique=True
     )
-    city_id: Mapped[str] = mapped_column(String, default="demo")  # multi-city from day 1
+    city_id: Mapped[str] = mapped_column(String, default="bengaluru")  # multi-city from day 1
     category: Mapped[str] = mapped_column(String)
     status: Mapped[str] = mapped_column(String, default="new")
     reporter_count: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Contracts v1: routing, priority, place and meaning (for grouping).
+    department: Mapped[str | None] = mapped_column(String)
+    officer_title: Mapped[str | None] = mapped_column(String)
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    priority: Mapped[str] = mapped_column(String, default="normal", server_default="normal")
+    injury: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    emergency: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    summary_en: Mapped[str | None] = mapped_column(Text)
+    ward_id: Mapped[str | None] = mapped_column(String)
+    landmark_id: Mapped[int | None] = mapped_column(ForeignKey("landmarks.id"))
+    location: Mapped[str | None] = mapped_column(GeographyPoint())
+    embedding: Mapped[Any] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
 
 
 class Complaint(Base):
@@ -62,6 +89,48 @@ class Complaint(Base):
     location: Mapped[str | None] = mapped_column(GeographyPoint())
     location_source: Mapped[str] = mapped_column(String, server_default="none")
     lang: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    injury: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    emergency: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    summary_en: Mapped[str | None] = mapped_column(Text)
+    landmark_id: Mapped[int | None] = mapped_column(ForeignKey("landmarks.id"))
+    embedding: Mapped[Any] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+
+
+class Landmark(Base):
+    __tablename__ = "landmarks"
+    __table_args__ = (UniqueConstraint("city_id", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    city_id: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String, default="landmark")  # landmark | area
+    aliases: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    ward_id: Mapped[str] = mapped_column(String)
+    location: Mapped[str] = mapped_column(GeographyPoint())
+
+
+class RoutingRule(Base):
+    __tablename__ = "routing_rules"
+    __table_args__ = (UniqueConstraint("city_id", "category", "ward_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    city_id: Mapped[str] = mapped_column(String)
+    category: Mapped[str] = mapped_column(String)
+    ward_id: Mapped[str | None] = mapped_column(String)  # NULL = any ward
+    department: Mapped[str] = mapped_column(String)
+    officer_title: Mapped[str] = mapped_column(String)
+    deadline_days: Mapped[int] = mapped_column(Integer)
+    deadline_days_if_injury: Mapped[int] = mapped_column(Integer)
+
+
+class TicketReporter(Base):
+    __tablename__ = "ticket_reporters"
+
+    ticket_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tickets.id"), primary_key=True)
+    complaint_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("complaints.id"), primary_key=True, unique=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

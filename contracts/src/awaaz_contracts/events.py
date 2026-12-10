@@ -11,6 +11,22 @@ TICKETS_STREAM = "stream:tickets"
 
 class EventType:
     TICKET_CREATED = "TicketCreated"
+    REPORTER_JOINED = "ReporterJoined"  # data: ReporterJoined
+    TICKET_PRIORITY_CHANGED = "TicketPriorityChanged"  # data: TicketPriorityChanged
+
+
+class ReporterJoined(BaseModel):
+    ticket_id: str
+    complaint_id: str
+    reporter_count: int
+
+
+class TicketPriorityChanged(BaseModel):
+    model_config = {"populate_by_name": True}
+
+    ticket_id: str
+    from_: str = Field(alias="from")
+    to: str
 
 
 class EventEnvelope(BaseModel):

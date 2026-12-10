@@ -1,0 +1,56 @@
+name,kind,ward_id,lat,lng,aliases
+Cubbon Park,landmark,sampangiram-nagar,12.9763,77.5929,cubbon park|kabban park|क्यूबन पार्क|कब्बन पार्क
+Vidhana Soudha,landmark,sampangiram-nagar,12.9796,77.5907,vidhana soudha|vidhan soudha|vidhana sauda|विधान सौधा|विधान सौध
+MG Road Metro Station,landmark,shanthala-nagar,12.9755,77.6068,mg road|m g road|mg road metro|mg road metro station|एमजी रोड|एम जी रोड|एमजी रोड मेट्रो
+Brigade Road,landmark,shanthala-nagar,12.9717,77.6073,brigade road|ब्रिगेड रोड
+Trinity Circle,landmark,shanthala-nagar,12.9729,77.6178,trinity circle|trinity metro|ट्रिनिटी सर्कल
+Ulsoor Lake,landmark,halasuru,12.9815,77.6200,ulsoor lake|halasuru lake|halsoor lake|अलसूर झील|अलसूर लेक
+Commercial Street,landmark,shivajinagar,12.9823,77.6085,commercial street|कमर्शियल स्ट्रीट
+Shivajinagar Bus Stand,landmark,shivajinagar,12.9857,77.6046,shivajinagar bus stand|shivaji nagar bus stand|shivajinagar|शिवाजीनगर|शिवाजी नगर बस स्टैंड|bus stand|बस स्टैंड
+Majestic Bus Station,landmark,gandhinagar,12.9774,77.5723,majestic|majestic bus stand|kempegowda bus station|kempegowda bus stand|मैजेस्टिक|मजेस्टिक|केम्पेगौड़ा बस स्टैंड|bus stand|बस स्टैंड
+KSR City Railway Station,landmark,gandhinagar,12.9781,77.5695,city railway station|ksr railway station|bangalore city railway station|सिटी रेलवे स्टेशन|railway station|रेलवे स्टेशन
+KR Market,landmark,chickpet,12.9647,77.5776,kr market|k r market|city market|के आर मार्केट|केआर मार्केट|सिटी मार्केट
+Victoria Hospital,landmark,chickpet,12.9617,77.5741,victoria hospital|विक्टोरिया हॉस्पिटल|विक्टोरिया अस्पताल
+Town Hall,landmark,dharmaraya-swamy-temple,12.9636,77.5852,town hall|टाउन हॉल
+Richmond Circle,landmark,shanthala-nagar,12.9636,77.5971,richmond circle|रिचमंड सर्कल
+Lalbagh Main Gate,landmark,lalbagh,12.9507,77.5848,lalbagh|lal bagh|lalbagh gate|लालबाग|लाल बाग
+Bull Temple,landmark,basavanagudi,12.9426,77.5679,bull temple|dodda basavana gudi|nandi temple basavanagudi|बुल टेम्पल|बसवनगुडी मंदिर
+Gandhi Bazaar,landmark,basavanagudi,12.9455,77.5735,gandhi bazaar|gandhi bazar|गांधी बाज़ार|गांधी बाजार
+South End Circle,landmark,jayanagar,12.9364,77.5802,south end circle|साउथ एंड सर्कल
+Jayanagar 4th Block Complex,landmark,jayanagar,12.9295,77.5831,jayanagar 4th block|jayanagar shopping complex|4th block complex|जयनगर फोर्थ ब्लॉक|जयनगर चौथा ब्लॉक
+Banashankari Temple,landmark,banashankari,12.9177,77.5735,banashankari temple|banashankari mandir|बनशंकरी मंदिर
+NIMHANS,landmark,wilson-garden,12.9416,77.5960,nimhans|निमहंस
+Forum Mall Koramangala,landmark,koramangala,12.9346,77.6112,forum mall|nexus mall koramangala|फोरम मॉल
+Sony World Signal,landmark,koramangala,12.9367,77.6267,sony world signal|sony world junction|sony signal|सोनी वर्ल्ड सिग्नल
+St John's Hospital,landmark,koramangala,12.9298,77.6184,st johns hospital|saint johns hospital|st john hospital|सेंट जॉन्स हॉस्पिटल|सेंट जॉन अस्पताल
+Silk Board Junction,landmark,btm-layout,12.9172,77.6230,silk board|central silk board|silk board junction|सिल्क बोर्ड
+HSR BDA Complex,landmark,hsr-layout,12.9116,77.6446,hsr bda complex|bda complex hsr|एचएसआर बीडीए कॉम्प्लेक्स
+Agara Lake,landmark,hsr-layout,12.9230,77.6436,agara lake|agara kere|अगरा झील|अगारा लेक
+Ecospace Bellandur,landmark,bellandur,12.9265,77.6829,ecospace|eco space|इकोस्पेस
+Marathahalli Bridge,landmark,marathahalli,12.9569,77.7011,marathahalli bridge|marathahalli flyover|मराठाहल्ली ब्रिज|मराठहल्ली पुल
+ITPL Whitefield,landmark,whitefield,12.9866,77.7366,itpl|international tech park|आईटीपीएल
+Phoenix Marketcity,landmark,mahadevapura,12.9970,77.6967,phoenix mall|phoenix marketcity|phoenix market city|फीनिक्स मॉल
+KR Puram Railway Station,landmark,kr-puram,13.0006,77.6773,kr puram railway station|k r puram station|kr puram station|के आर पुरम स्टेशन|railway station|रेलवे स्टेशन
+Tin Factory,landmark,kr-puram,12.9968,77.6692,tin factory|टिन फैक्ट्री
+Indiranagar 100 Feet Road,landmark,indiranagar,12.9719,77.6412,100 feet road|hundred feet road|100 फीट रोड|सौ फीट रोड
+Domlur Flyover,landmark,domlur,12.9611,77.6385,domlur flyover|डोमलूर फ्लाईओवर
+Manipal Hospital Old Airport Road,landmark,hal-airport,12.9589,77.6489,manipal hospital|old airport road manipal|मणिपाल हॉस्पिटल|मणिपाल अस्पताल
+Hebbal Flyover,landmark,hebbal,13.0359,77.5970,hebbal flyover|हेब्बाल फ्लाईओवर
+Mekhri Circle,landmark,jc-nagar,13.0141,77.5836,mekhri circle|mekri circle|मेखरी सर्कल
+Yeshwanthpur Railway Station,landmark,yeshwanthpur,13.0234,77.5500,yeshwanthpur railway station|yeshwantpur station|यशवंतपुर स्टेशन|railway station|रेलवे स्टेशन
+Orion Mall,landmark,rajajinagar,13.0108,77.5552,orion mall|ओरियन मॉल
+ISKCON Temple,landmark,rajajinagar,13.0098,77.5511,iskcon temple|iskcon|इस्कॉन मंदिर|इस्कॉन
+Malleshwaram 8th Cross,landmark,malleshwaram,13.0031,77.5703,malleshwaram 8th cross|8th cross malleshwaram|मल्लेश्वरम आठवां क्रॉस
+Mantri Square Mall,landmark,malleshwaram,12.9916,77.5706,mantri mall|mantri square|मंत्री मॉल
+Infosys Electronic City,landmark,electronic-city,12.8452,77.6602,infosys electronic city|infosys gate|इन्फोसिस
+Indiranagar,area,indiranagar,12.978,77.639,indiranagar|indira nagar|इंदिरानगर|इंदिरा नगर
+Bellandur,area,bellandur,12.927,77.679,bellandur|belandur|बेलंदूर
+HSR Layout,area,hsr-layout,12.914,77.665,hsr layout|hsr|एचएसआर लेआउट
+Koramangala,area,koramangala,12.936,77.624,koramangala|kora mangala|कोरमंगला
+Jayanagar,area,jayanagar,12.922,77.588,jayanagar|jaya nagar|जयनगर
+Whitefield,area,whitefield,12.970,77.750,whitefield|white field|व्हाइटफील्ड
+Electronic City,area,electronic-city,12.850,77.670,electronic city|electronics city|इलेक्ट्रॉनिक सिटी
+Malleshwaram,area,malleshwaram,13.003,77.564,malleshwaram|malleswaram|मल्लेश्वरम
+BTM Layout,area,btm-layout,12.916,77.610,btm layout|btm|बीटीएम लेआउट
+Hebbal,area,hebbal,13.040,77.590,hebbal|हेब्बाल
+Marathahalli,area,marathahalli,12.956,77.701,marathahalli|marathalli|मराठाहल्ली

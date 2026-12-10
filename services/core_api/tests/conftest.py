@@ -35,7 +35,10 @@ from sqlalchemy.ext.asyncio import (  # noqa: E402
 from sqlalchemy.pool import NullPool  # noqa: E402
 
 from core_api.db.session import get_session  # noqa: E402
+from core_api.embeddings import embedder  # noqa: E402
 from core_api.main import app  # noqa: E402
+from core_api.modules.geo.service import seed_landmarks  # noqa: E402
+from core_api.modules.routing.rules import seed_rules  # noqa: E402
 from core_api.settings import settings  # noqa: E402
 
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
@@ -64,7 +67,17 @@ def migrated_db() -> Iterator[None]:
     cfg = Config(str(ALEMBIC_INI))
     cfg.attributes["configure_logger"] = False
     command.upgrade(cfg, "head")
+    asyncio.run(_seed())
+    embedder.load()  # real model (cached after the first download, ~240 MB)
     yield
+
+
+async def _seed() -> None:
+    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    async with async_sessionmaker(engine)() as db, db.begin():
+        await seed_landmarks(db, settings.city_id)
+        await seed_rules(db, settings.city_id)
+    await engine.dispose()
 
 
 @pytest.fixture
@@ -74,8 +87,8 @@ async def sessionmaker() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "TRUNCATE complaints, tickets, outbox, idempotency_keys, call_sessions "
-                "RESTART IDENTITY CASCADE"
+                "TRUNCATE ticket_reporters, complaints, tickets, outbox, idempotency_keys, "
+                "call_sessions RESTART IDENTITY CASCADE"
             )
         )
     yield async_sessionmaker(engine, expire_on_commit=False)
