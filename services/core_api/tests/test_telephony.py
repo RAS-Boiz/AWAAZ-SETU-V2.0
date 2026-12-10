@@ -34,3 +34,17 @@ async def test_status_callback_accepts_get_and_post(client):
 
 async def test_healthz(client):
     assert (await client.get("/healthz")).json() == {"ok": True}
+
+
+async def test_vobiz_complaint_gets_caller_from_answer_url(client, count):
+    # Vobiz's media stream has no caller number; the complaint takes it from the call session.
+    r = await client.post(
+        "/telephony/vobiz/answer", data={"CallUUID": "vz-2", "From": "919876543210"}
+    )
+    stream = ET.fromstring(r.text).find("Stream")
+    assert stream is not None
+    sid = parse_qs(urlparse((stream.text or "").strip()).query)["session"][0]
+    body = {"session_id": sid, "caller_phone": "unknown", "category": "garbage"}
+    r = await client.post("/complaints", json=body, headers={"Idempotency-Key": f"{sid}-final"})
+    assert r.status_code == 200
+    assert await count("complaints", f"session_id = '{sid}' AND caller_phone = '919876543210'") == 1
