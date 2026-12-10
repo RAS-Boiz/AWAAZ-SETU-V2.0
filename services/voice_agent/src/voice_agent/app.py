@@ -17,7 +17,7 @@ import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from awaaz_contracts.models import CallMode, CreateComplaint
-from voice_agent.intake import Intake, IntakeState
+from voice_agent.intake import Intake
 from voice_agent.settings import settings
 
 logging.basicConfig(
@@ -82,7 +82,7 @@ def _pcm_rms(audio: bytes) -> float:
     if usable == 0:
         return 0.0
     samples = struct.unpack(f"<{usable // 2}h", audio[:usable])
-    return (sum(sample * sample for sample in samples) / len(samples)) ** 0.5
+    return float((sum(sample * sample for sample in samples) / len(samples)) ** 0.5)
 
 
 def _wav(audio: bytes) -> bytes:
@@ -195,4 +195,6 @@ async def exotel_stream(ws: WebSocket, session: str, mode: str = CallMode.INTAKE
         log.info("socket closed: session=%s", session)
     finally:
         if started and mode == CallMode.INTAKE.value and not submitted:
-            log.info("call ended without a confirmed ticket: session=%s state=%s", session, intake.state)
+            log.info(
+                "call ended without a confirmed ticket: session=%s state=%s", session, intake.state
+            )

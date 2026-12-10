@@ -1,6 +1,6 @@
 """Environment-selected provider names with safe local defaults."""
 
-from typing import Mapping
+from collections.abc import Mapping
 
 from pydantic import BaseModel, ConfigDict
 
