@@ -7,8 +7,9 @@ Vobiz (`?provider=vobiz`) sends start -> media -> dtmf with camelCase IDs (`stre
 `callId`), has no stop event (the socket just closes), and expects `playAudio` replies.
 Both carry 8 kHz 16-bit mono PCM, so the same audio path serves either.
 
-Audio is segmented on silence and sent to the speech_ai service. A ticket is created only
-after an explicit DTMF confirmation (1); 2 cancels the draft.
+Audio is segmented on silence and sent to the speech_ai service. After each recognised
+utterance the caller hears "press 1 to register, 2 to cancel"; a ticket is created only
+after that explicit DTMF confirmation (1), and 2 cancels the draft.
 """
 
 import base64
@@ -24,7 +25,7 @@ import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from awaaz_contracts.models import CallMode, CreateComplaint, TelephonyProvider
-from voice_agent.intake import Intake
+from voice_agent.intake import Intake, IntakeState
 from voice_agent.settings import settings
 
 logging.basicConfig(
@@ -34,7 +35,14 @@ log = logging.getLogger("voice_agent")
 
 app = FastAPI(title="Awaaz Setu voice agent")
 
-GREETING = (Path(__file__).parent / "assets" / "greeting.raw").read_bytes()
+ASSETS = Path(__file__).parent / "assets"
+# Spoken prompts: 8 kHz 16-bit mono PCM (scripts/make_prompts.ps1 re-records them).
+WELCOME = (ASSETS / "welcome.raw").read_bytes()
+TONE = (ASSETS / "greeting.raw").read_bytes()  # "after the tone, tell us your complaint"
+GREETING = WELCOME + TONE
+CONFIRM_PROMPT = (ASSETS / "confirm.raw").read_bytes()
+FILED_PROMPT = (ASSETS / "filed.raw").read_bytes()
+CANCELLED_PROMPT = (ASSETS / "cancelled.raw").read_bytes()
 # 8 kHz x 16-bit mono = 16 000 bytes/s. 3200 bytes = 200 ms. Exotel requires every chunk
 # we send to be a multiple of 320 bytes and at least 3.2 KB, otherwise audio can gap.
 CHUNK = 3200
@@ -141,9 +149,11 @@ def _wav(audio: bytes) -> bytes:
 
 
 async def transcribe(audio: bytes) -> str:
+    headers = {"Authorization": f"Bearer {token}"} if (token := settings.speech_team_token) else {}
     async with httpx.AsyncClient(timeout=60) as client:
         response = await client.post(
             f"{settings.speech_ai_url}/transcribe",
+            headers=headers,
             files={"audio": ("utterance.wav", _wav(audio), "audio/wav")},
             data={"language": settings.speech_language},
         )
@@ -216,6 +226,7 @@ async def exotel_stream(
                                 intake.category.value,
                                 len(text),
                             )
+                            await play(ws, stream_sid, CONFIRM_PROMPT, prov)
                         else:
                             log.info("no speech recognized: session=%s", session)
                     except httpx.HTTPError:
@@ -228,10 +239,12 @@ async def exotel_stream(
                     try:
                         await create_complaint(session, caller, intake)
                         submitted = True
+                        await play(ws, stream_sid, FILED_PROMPT, prov)
                     except Exception:
                         log.exception("confirmed complaint submission failed: session=%s", session)
-                elif digit == "2":
+                elif digit == "2" and intake.state == IntakeState.AWAITING_CONFIRMATION:
                     intake.confirm(False)
+                    await play(ws, stream_sid, CANCELLED_PROMPT, prov)
                 log.info("dtmf handled: session=%s digit=%s state=%s", session, digit, intake.state)
             elif event == "stop":
                 log.info("call stopped: session=%s call_sid=%s", session, call_sid)

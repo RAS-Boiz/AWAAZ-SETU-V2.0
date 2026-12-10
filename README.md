@@ -54,9 +54,10 @@ buffers incoming 8 kHz PCM until silence, sends utterances to this service, and
 only files the transcript/category after a DTMF `1` confirmation (`2` cancels).
 Phone calls are transcribed in one fixed language, `SPEECH_LANGUAGE` (default `hi`).
 The category is a simple keyword match (`voice_agent/intake.py`).
-The agent does not yet speak follow-up prompts; the greeting asset remains a
-placeholder chime. Test a real Exotel audio stream before relying on its format
-or silence threshold.
+Callers hear a spoken welcome and a tone, then after each recognised utterance
+"press 1 to register, press 2 to cancel", then "registered" or "cancelled".
+The prompts are English (Indian voice) placeholders. Test a real Exotel or Vobiz
+audio stream before relying on its format or silence threshold.
 
 ### Optional Sarvam conversation AI
 
@@ -160,9 +161,11 @@ and is not type-checked by mypy.
 4. Call the number. On the first real call, check the voice-agent logs for the `start` message keys
    and confirm the audio format (8 kHz, 16-bit mono PCM assumed).
 
-The greeting in `services/voice_agent/src/voice_agent/assets/greeting.raw` is a placeholder chime.
-Replace it with a recording:
-`ffmpeg -i greeting.mp3 -ar 8000 -ac 1 -f s16le services/voice_agent/src/voice_agent/assets/greeting.raw`
+The spoken prompts in `services/voice_agent/src/voice_agent/assets/` (`welcome`, `confirm`,
+`filed`, `cancelled`; `greeting.raw` is the tone) are 8 kHz 16-bit mono PCM. Re-record them with
+`powershell -File services/voice_agent/scripts/make_prompts.ps1` (Windows voice), or replace one
+with a real recording:
+`ffmpeg -i confirm.mp3 -ar 8000 -ac 1 -f s16le services/voice_agent/src/voice_agent/assets/confirm.raw`
 
 ## Staging
 

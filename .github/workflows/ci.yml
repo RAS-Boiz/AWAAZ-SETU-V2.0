@@ -63,7 +63,9 @@ jobs:
               -t $owner/awaaz-$svc:$TAG -t $owner/awaaz-$svc:staging .
             docker push --all-tags $owner/awaaz-$svc
           done
+          # The browser reaches speech_ai through the dashboard's /api/shared-speech proxy.
           docker build dashboard --label "$src" --build-arg NEXT_PUBLIC_API_URL=https://${{ vars.API_HOST }} \
+            --build-arg NEXT_PUBLIC_SPEECH_AI_URL=/api/shared-speech \
             -t $owner/awaaz-dashboard:$TAG -t $owner/awaaz-dashboard:staging
           docker push --all-tags $owner/awaaz-dashboard
       - name: Deploy over SSH
