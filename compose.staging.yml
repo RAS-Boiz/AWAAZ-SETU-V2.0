@@ -29,8 +29,10 @@ services:
 
   temporal:
     image: temporalio/temporal:latest
-    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
-    volumes: [temporaldata:/data]
+    # The image runs as uid 1000; /home/temporal is owned by it, so a fresh volume mounted
+    # there inherits that owner (a root-owned /data makes Temporal crash-loop).
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/home/temporal/temporal.db"]
+    volumes: [temporaldata:/home/temporal]
     restart: unless-stopped
 
   migrate:

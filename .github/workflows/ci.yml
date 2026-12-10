@@ -76,6 +76,7 @@ jobs:
             set -eu
             cd /opt/awaaz
             git fetch --depth 1 origin main && git reset --hard origin/main
-            docker compose -f compose.staging.yml pull
+            # GHCR downloads occasionally time out; retry before failing the deploy.
+            for i in 1 2 3; do docker compose -f compose.staging.yml pull && break; [ $i = 3 ] && exit 1; sleep 10; done
             docker compose -f compose.staging.yml run --rm migrate
             docker compose -f compose.staging.yml up -d --remove-orphans
