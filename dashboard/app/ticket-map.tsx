@@ -17,7 +17,16 @@ export type TicketLocation = {
   location_source?: "gps" | "map_pin" | "geocoded" | "none";
   ward?: WardIdentity | null;
   suggested_wards?: WardIdentity[];
+  priority?: "critical" | "high" | "normal";
+  reporter_count?: number;
 };
+
+const priorityRank = { critical: 0, high: 1, normal: 2 } as const;
+
+/** Pin diameter: 18 px for one report, growing with reports (capped so pins stay readable). */
+export function pinSize(reports: number) {
+  return Math.round(Math.min(44, 18 + 6 * Math.log2(Math.max(1, reports))));
+}
 
 const tileUrl = process.env.NEXT_PUBLIC_MAP_TILE_URL
   || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -31,12 +40,14 @@ export default function TicketMap({
   wardsUrl,
   onPick,
   selectedPoint,
+  linkTickets = false,
 }: {
   tickets: TicketLocation[];
   compact?: boolean;
   wardsUrl?: string;
   onPick?: (lat: number, lng: number) => void;
   selectedPoint?: { lat: number; lng: number } | null;
+  linkTickets?: boolean; // officer map: each ticket in a popup links to its page
 }) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
@@ -119,12 +130,18 @@ export default function TicketMap({
       popup.className = "max-h-60 space-y-2 overflow-y-auto";
       for (const ticket of reports) {
         const entry = document.createElement("div");
-        const title = document.createElement("strong");
+        const title = document.createElement(linkTickets ? "a" : "strong");
         title.textContent = ticket.number;
+        if (title instanceof HTMLAnchorElement) {
+          title.href = `/tickets/${encodeURIComponent(ticket.id)}`;
+          title.className = "font-semibold underline";
+        }
         const details = document.createElement("div");
         details.textContent = [
+          ticket.priority && ticket.priority !== "normal" ? ticket.priority.toUpperCase() : null,
           ticket.category,
           ticket.status,
+          ticket.reporter_count && ticket.reporter_count > 1 ? `${ticket.reporter_count} reports` : null,
           ticket.place_text,
           ticket.location_source === "geocoded" ? "Approximate area" : null,
           wardStatusLabel(ticket.ward, ticket.suggested_wards),
@@ -135,14 +152,25 @@ export default function TicketMap({
       const first = reports[0];
       const sameCategory = reports.every((ticket) => ticket.category === first.category);
       const color = sameCategory ? categoryColors[first.category] ?? categoryColors.other : categoryColors.other;
-      const label = reports.length > 1 ? `${reports.length} tickets at this location` : `${first.number} ${first.category}`;
+      const reporters = reports.reduce((sum, ticket) => sum + (ticket.reporter_count ?? 1), 0);
+      const urgent = reports.reduce<"critical" | "high" | "normal">(
+        (best, ticket) => (priorityRank[ticket.priority ?? "normal"] < priorityRank[best] ? ticket.priority ?? "normal" : best),
+        "normal",
+      );
+      const size = pinSize(reporters);
+      const ring = urgent === "critical" ? "#be123c" : urgent === "high" ? "#d97706" : "#ffffff";
+      const label = (reports.length > 1 ? `${reports.length} tickets at this location` : `${first.number} ${first.category}`)
+        + (reporters > 1 ? `, ${reporters} reports` : "") + (urgent !== "normal" ? `, ${urgent} priority` : "");
       const marker = L.marker(point, {
         title: label,
         alt: label,
+        zIndexOffset: urgent === "critical" ? 1000 : urgent === "high" ? 500 : 0,
         icon: L.divIcon({
-          className: "rounded-full border-2 border-white shadow",
-          iconSize: [18, 18],
-          html: `<span style="display:block;width:100%;height:100%;border-radius:50%;background:${color}"></span>`,
+          className: "rounded-full shadow",
+          iconSize: [size, size],
+          html: `<span style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;border-radius:50%;`
+            + `background:${color};border:3px solid ${ring};color:#fff;font:600 11px/1 system-ui">`
+            + `${reporters > 1 ? reporters : ""}</span>`,
         }),
       });
       marker.bindPopup(popup).addTo(layer);
@@ -156,7 +184,7 @@ export default function TicketMap({
       else instance.setView(bengaluru, 12);
       previousPoints.current = pointKey;
     }
-  }, [tickets]);
+  }, [tickets, linkTickets]);
 
   return (
     <section aria-label="Ticket map">
@@ -171,6 +199,13 @@ export default function TicketMap({
             {categoryLabels[category] ?? category}
           </li>
         ))}
+        <li className="flex items-center gap-2">
+          <span aria-hidden className="h-3 w-3 rounded-full border-[3px] border-rose-700 bg-slate-400" /> Critical
+        </li>
+        <li className="flex items-center gap-2">
+          <span aria-hidden className="h-3 w-3 rounded-full border-[3px] border-amber-600 bg-slate-400" /> High
+        </li>
+        <li className="text-slate-600">Bigger pin, number inside = more people reported it</li>
       </ul>}
     </section>
   );

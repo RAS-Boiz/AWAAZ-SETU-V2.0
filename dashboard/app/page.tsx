@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import type { TicketLocation } from "./ticket-map";
+import Link from "next/link";
 import { categoryColors, categoryLabels, statusStyle } from "./categories";
-import OfficerSignIn, { type Officer } from "./officer-sign-in";
+import { api, API_URL, formatWhen, SignedOut, useOfficer, type Ticket } from "./officer";
+import OfficerSignIn from "./officer-sign-in";
+import { DueText, PriorityBadge } from "./ticket-badges";
 import { wardStatusLabel } from "./ward-label";
 
 const TicketMap = dynamic(() => import("./ticket-map"), {
@@ -12,93 +14,65 @@ const TicketMap = dynamic(() => import("./ticket-map"), {
   loading: () => <p role="status" className="py-10 text-center text-slate-600">Loading map…</p>,
 });
 
-// Week 1: hand-written type. Later: generated from contracts/openapi.json by openapi-typescript.
-type Ticket = TicketLocation & {
-  reporter_count: number;
-  created_at: string;
-};
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const POLL_MS = 3000; // week 5: replace polling with the /realtime WebSocket
+const sortOptions = {
+  priority: "Most urgent first",
+  reporters: "Most reported first",
+  newest: "Newest first",
+} as const;
+type Sort = keyof typeof sortOptions;
 
 export default function Home() {
-  // undefined: still checking the session cookie; null: signed out.
-  const [officer, setOfficer] = useState<Officer | null | undefined>(undefined);
-  const [signInNotice, setSignInNotice] = useState("");
+  const { officer, notice, signOut, expired, signedIn } = useOfficer();
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"table" | "map">("table");
+  const [queue, setQueue] = useState<"all" | "review">("all");
+  const [sort, setSort] = useState<Sort>("priority");
   const [areaFilter, setAreaFilter] = useState("");
   const [wardNumber, setWardNumber] = useState("");
 
   useEffect(() => {
-    fetch(`${API_URL}/auth/officer/me`, { credentials: "include" })
-      .then((r) => (r.ok ? (r.json() as Promise<Officer>) : null))
-      .then(setOfficer)
-      .catch(() => {
-        setOfficer(null);
-        setSignInNotice("The ticket service cannot be reached right now.");
-      });
-  }, []);
-
-  const signOut = async () => {
-    await fetch(`${API_URL}/auth/officer/logout`, { method: "POST", credentials: "include" }).catch(() => undefined);
-    setOfficer(null);
-    setTickets([]);
-    setSignInNotice("You have signed out.");
-  };
-
-  useEffect(() => {
     if (!officer) return;
     const controller = new AbortController();
-    const filters = new URLSearchParams();
+    const filters = new URLSearchParams({ sort, limit: "200" });
+    if (queue === "review") filters.set("needs_review", "true");
     if (areaFilter === "verification") filters.set("ward_status", "verification_needed");
     else if (areaFilter) {
       filters.set("corporation", areaFilter);
       if (Number(wardNumber) > 0) filters.set("ward_number", wardNumber);
     }
     const load = () =>
-      fetch(`${API_URL}/tickets?${filters}`, { credentials: "include", signal: controller.signal })
-        .then((r) => {
-          if (r.status === 401) {
-            setOfficer(null);
-            setTickets([]);
-            setSignInNotice("Your session has ended. Please sign in again.");
-            throw new Error("signed out");
-          }
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          return r.json() as Promise<Ticket[]>;
-        })
+      api<Ticket[]>(`/tickets?${filters}`, { signal: controller.signal })
         .then((data) => {
-          setTickets((previous) =>
-            JSON.stringify(previous) === JSON.stringify(data) ? previous : data,
-          );
+          setTickets((previous) => (JSON.stringify(previous) === JSON.stringify(data) ? previous : data));
           setError(null);
         })
         .catch((e: unknown) => {
-          if (controller.signal.aborted || (e instanceof Error && e.message === "signed out")) return;
+          if (controller.signal.aborted) return;
+          if (e instanceof SignedOut) { setTickets([]); expired(); return; }
           setError(e instanceof Error ? e.message : String(e));
         });
     load();
     const t = setInterval(load, POLL_MS);
     return () => { controller.abort(); clearInterval(t); };
-  }, [officer, areaFilter, wardNumber]);
+  }, [officer, queue, sort, areaFilter, wardNumber, expired]);
 
   if (officer === undefined) {
     return <main className="mx-auto max-w-6xl px-4 py-16 text-center text-slate-600 sm:px-6"><p role="status">Checking your sign-in…</p></main>;
   }
   if (officer === null) {
-    return <OfficerSignIn apiUrl={API_URL} notice={signInNotice} onSignedIn={(signedIn) => { setSignInNotice(""); setError(null); setOfficer(signedIn); }} />;
+    return <OfficerSignIn apiUrl={API_URL} notice={notice} onSignedIn={(o) => { setError(null); signedIn(o); }} />;
   }
 
-  const newCount = tickets.filter((t) => t.status === "new").length;
+  const urgentCount = tickets.filter((t) => t.priority !== "normal").length;
+  const reviewCount = tickets.filter((t) => t.needs_review).length;
   const reportCount = tickets.reduce((sum, t) => sum + t.reporter_count, 0);
-  const mappedCount = tickets.filter((t) => t.lat != null && t.lng != null).length;
   const stats = [
-    { label: "Total tickets", value: tickets.length, accent: "border-t-navy-700" },
-    { label: "New, awaiting action", value: newCount, accent: "border-t-saffron" },
+    { label: queue === "review" ? "Tickets needing a place" : "Total tickets", value: tickets.length, accent: "border-t-navy-700" },
+    { label: "Critical or high priority", value: urgentCount, accent: "border-t-rose-700" },
+    { label: "Need a place on the map", value: reviewCount, accent: "border-t-saffron" },
     { label: "Citizen reports received", value: reportCount, accent: "border-t-tricolour-green" },
-    { label: "Tickets with a map location", value: mappedCount, accent: "border-t-sky-600" },
   ];
 
   return (
@@ -108,7 +82,7 @@ export default function Home() {
           Signed in as <strong className="text-navy-950">{officer.name}</strong>{" "}
           <span className="text-slate-500">({officer.email})</span>
         </p>
-        <button type="button" onClick={() => void signOut()} className="font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
+        <button type="button" onClick={() => { setTickets([]); void signOut(); }} className="font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">
           Sign out
         </button>
       </div>
@@ -140,7 +114,21 @@ export default function Home() {
         ))}
       </dl>
 
-      <div className="mb-4 flex flex-wrap gap-3 text-sm">
+      <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm">
+        <div className="inline-flex rounded-md border border-navy-700 p-0.5" role="group" aria-label="Which tickets">
+          {([["all", "All tickets"], ["review", "Needs a place"]] as const).map(([value, label]) => (
+            <button key={value} type="button" aria-pressed={queue === value} onClick={() => setQueue(value)}
+              className={`rounded px-4 py-1.5 font-semibold ${queue === value ? "bg-navy-800 text-white" : "text-navy-800 hover:bg-navy-50"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <label className="flex items-center gap-2">
+          Sort
+          <select value={sort} onChange={(event) => setSort(event.target.value as Sort)} className="rounded-md border border-slate-300 px-2 py-1">
+            {Object.entries(sortOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
         <label className="flex items-center gap-2">
           Jurisdiction
           <select value={areaFilter} onChange={(event) => { setAreaFilter(event.target.value); setWardNumber(""); }} className="rounded-md border border-slate-300 px-2 py-1">
@@ -154,9 +142,16 @@ export default function Home() {
         </label>}
       </div>
 
+      {queue === "review" && (
+        <p className="mb-4 border-l-4 border-saffron bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          These callers named a place the system could not pin down (or only an area). Open a ticket, listen to the call,
+          and choose the landmark or drop a pin. The caller&apos;s words are remembered for next time.
+        </p>
+      )}
+
       <section className="rounded-md border border-slate-200 bg-white shadow-sm" aria-labelledby="tickets-heading">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-          <h2 id="tickets-heading" className="text-lg font-semibold text-navy-950">All tickets</h2>
+          <h2 id="tickets-heading" className="text-lg font-semibold text-navy-950">{queue === "review" ? "Tickets needing a place" : "All tickets"}</h2>
           <div className="inline-flex rounded-md border border-navy-700 p-0.5" role="group" aria-label="Ticket view">
             {(["table", "map"] as const).map((option) => (
               <button key={option} type="button" aria-pressed={view === option}
@@ -167,47 +162,56 @@ export default function Home() {
             ))}
           </div>
         </div>
-        {view === "map" ? <div className="p-4"><TicketMap tickets={tickets} wardsUrl={`${API_URL}/wards`} /></div> : <div className="overflow-x-auto"><table className="w-full border-collapse text-left text-sm">
+        {view === "map" ? <div className="p-4"><TicketMap tickets={tickets} wardsUrl={`${API_URL}/wards`} linkTickets /></div> : <div className="overflow-x-auto"><table className="w-full border-collapse text-left text-sm">
           <thead className="border-b-2 border-navy-800 bg-navy-50 text-navy-950">
             <tr>
               <th scope="col" className="px-4 py-3 font-semibold">Ticket no.</th>
-              <th scope="col" className="px-4 py-3 font-semibold">Category</th>
-              <th scope="col" className="px-4 py-3 font-semibold">Status</th>
+              <th scope="col" className="px-4 py-3 font-semibold">Priority</th>
+              <th scope="col" className="px-4 py-3 font-semibold">Problem</th>
               <th scope="col" className="px-4 py-3 font-semibold">Location</th>
               <th scope="col" className="px-4 py-3 text-right font-semibold">Reports</th>
-              <th scope="col" className="px-4 py-3 font-semibold">Filed on</th>
+              <th scope="col" className="px-4 py-3 font-semibold">Status</th>
+              <th scope="col" className="px-4 py-3 font-semibold">Filed · due</th>
             </tr>
           </thead>
           <tbody>
             {tickets.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-12 text-center text-slate-500">
-                  <p className="font-medium text-slate-700">No tickets yet.</p>
-                  <p className="mt-1">Make a call, file one from the citizen page, or run the fake Exotel client.</p>
+                <td colSpan={7} className="px-4 py-12 text-center text-slate-500">
+                  <p className="font-medium text-slate-700">{queue === "review" ? "Every ticket has a place. Nothing to review." : "No tickets yet."}</p>
+                  {queue === "all" && <p className="mt-1">Call the helpline or file one from the citizen page.</p>}
                 </td>
               </tr>
             )}
             {tickets.map((t) => {
               const status = statusStyle(t.status);
               return (
-                <tr key={t.id} className="border-b border-slate-200 last:border-b-0 even:bg-slate-50 hover:bg-navy-50/60">
-                  <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold text-navy-900">{t.number}</td>
+                <tr key={t.id} className={`border-b border-slate-200 last:border-b-0 hover:bg-navy-50/60 ${t.priority === "critical" ? "bg-rose-50/60" : "even:bg-slate-50"}`}>
+                  <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold">
+                    <Link href={`/tickets/${t.id}`} className="text-navy-800 underline underline-offset-4 hover:text-navy-950">{t.number}</Link>
+                  </td>
+                  <td className="px-4 py-3"><PriorityBadge ticket={t} /></td>
                   <td className="px-4 py-3">
                     <span className="flex items-center gap-2">
                       <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: categoryColors[t.category] ?? categoryColors.other }} />
                       {categoryLabels[t.category] ?? t.category}
                     </span>
+                    {t.department && <span className="block text-xs text-slate-500">{t.department}</span>}
                   </td>
                   <td className="px-4 py-3">
-                    <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ring-1 ring-inset ${status.className}`}>{status.label}</span>
-                  </td>
-                  <td className="px-4 py-3">
-                    {t.place_text || (t.lat != null && t.lng != null ? "Device location" : <span className="text-slate-500">Not located</span>)}
-                    {t.location_source === "geocoded" && <span className="block text-xs text-slate-500">Approximate area</span>}
+                    {t.landmark_name || t.place_text || (t.lat != null && t.lng != null ? "Device location" : <span className="text-slate-500">Not located</span>)}
+                    {t.needs_review && <span className="block text-xs font-semibold text-amber-800">Needs a place</span>}
+                    {t.location_source === "geocoded" && !t.landmark_name && <span className="block text-xs text-slate-500">Approximate area</span>}
                     <span className="block text-xs text-slate-500">{wardStatusLabel(t.ward, t.suggested_wards)}</span>
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">{t.reporter_count}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-700">{new Date(t.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</td>
+                  <td className="px-4 py-3">
+                    <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ring-1 ring-inset ${status.className}`}>{status.label}</span>
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                    {formatWhen(t.created_at)}
+                    <span className="block text-xs"><DueText deadline={t.deadline_at} /></span>
+                  </td>
                 </tr>
               );
             })}
