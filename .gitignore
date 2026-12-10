@@ -9,6 +9,7 @@ __pycache__/
 # Node
 node_modules/
 .next/
+.pnpm-store/
 dashboard/tsconfig.tsbuildinfo
 
 # Secrets: only .env.local (safe local values) and .env.example are committed
