@@ -22,6 +22,13 @@ class CallMode(StrEnum):
     APPEAL_CONSENT = "appeal_consent"
 
 
+class TelephonyProvider(StrEnum):
+    """Who carries the call. Each speaks its own WebSocket protocol to the voice agent."""
+
+    EXOTEL = "exotel"
+    VOBIZ = "vobiz"
+
+
 class CreateComplaint(BaseModel):
     session_id: str
     caller_phone: str

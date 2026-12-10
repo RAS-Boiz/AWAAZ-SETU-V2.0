@@ -1,3 +1,4 @@
+import xml.etree.ElementTree as ET
 from urllib.parse import parse_qs, urlparse
 
 
@@ -9,6 +10,20 @@ async def test_stream_url_creates_session(client, count):
     assert q["mode"] == ["intake"]
     assert q["session"][0].startswith("sess_")
     assert await count("call_sessions", "exotel_call_sid = 'CA1'") == 1
+
+
+async def test_vobiz_answer_returns_stream_xml(client, count):
+    r = await client.post("/telephony/vobiz/answer", data={"CallUUID": "vz-1", "From": "0981"})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/xml")
+    root = ET.fromstring(r.text)  # must be well-formed: '&' in the URL escaped as '&amp;'
+    stream = root.find("Stream")
+    assert stream is not None and stream.get("bidirectional") == "true"
+    assert stream.get("contentType") == "audio/x-l16;rate=8000"
+    q = parse_qs(urlparse((stream.text or "").strip()).query)
+    assert q["provider"] == ["vobiz"] and q["mode"] == ["intake"]
+    assert q["session"][0].startswith("sess_")
+    assert await count("call_sessions", "exotel_call_sid = 'vz-1'") == 1
 
 
 async def test_status_callback_accepts_get_and_post(client):

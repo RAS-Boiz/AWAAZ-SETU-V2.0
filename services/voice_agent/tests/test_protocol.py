@@ -7,7 +7,9 @@ import httpx
 import pytest
 import uvicorn
 
+from awaaz_contracts.models import TelephonyProvider
 from voice_agent import app as agent
+from voice_agent import fake_vobiz
 from voice_agent.fake_exotel import fake_call
 
 
@@ -80,3 +82,29 @@ def test_pad_to_chunk_makes_every_chunk_full(n):
     padded = agent.pad_to_chunk(b"\x01" * n)
     assert len(padded) % agent.CHUNK == 0
     assert padded[:n] == b"\x01" * n and set(padded[n:]) <= {0}
+
+
+async def test_fake_vobiz_call_gets_greeting(running_voice_agent, mock_core_api):
+    url = f"ws://127.0.0.1:{running_voice_agent}/ws?session=v1&mode=intake&provider=vobiz"
+    assert await fake_vobiz.fake_call(url) > 0
+    # Vobiz has no stop event: closing the socket must still file the complaint, once.
+    await _wait_for(mock_core_api)
+    assert len(mock_core_api) == 1
+    assert mock_core_api[0].headers["Idempotency-Key"] == "v1-final"
+
+
+def test_vobiz_play_audio_message_shape():
+    msg = json.loads(agent.media_message("st", b"\x00" * 960, TelephonyProvider.VOBIZ))
+    assert msg["event"] == "playAudio" and msg["streamId"] == "st"
+    assert msg["media"]["contentType"] == "audio/x-l16" and msg["media"]["sampleRate"] == 8000
+
+
+def test_vobiz_chunks_are_20ms_aligned_and_at_most_60ms():
+    assert agent.VOBIZ_CHUNK % 320 == 0 and agent.VOBIZ_CHUNK <= 960
+
+
+def test_parse_start_per_provider():
+    exotel = {"event": "start", "stream_sid": "s", "start": {"call_sid": "c", "from": "+91"}}
+    assert agent.parse_start(exotel, TelephonyProvider.EXOTEL) == ("s", "c", "+91")
+    vobiz = {"event": "start", "start": {"streamId": "s", "callId": "c"}}
+    assert agent.parse_start(vobiz, TelephonyProvider.VOBIZ) == ("s", "c", None)
