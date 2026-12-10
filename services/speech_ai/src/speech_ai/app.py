@@ -8,11 +8,11 @@ from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated
 
-from faster_whisper import WhisperModel
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+from faster_whisper import WhisperModel
 from pydantic import BaseModel, Field
 
 from awaaz_contracts.bengaluru import SPEECH_KEYTERMS
@@ -109,7 +109,10 @@ async def dialogue(request: DialogueRequest) -> DialogueResult:
     schema = {
         "type": "object",
         "properties": {
-            "category": {"type": "string", "enum": ["pothole", "water", "garbage", "streetlight", "drain", "other"]},
+            "category": {
+                "type": "string",
+                "enum": ["pothole", "water", "garbage", "streetlight", "drain", "other"],
+            },
             "location": {"type": "string"},
             "injury": {"type": ["boolean", "null"]},
             "emergency": {"type": "boolean"},
@@ -117,25 +120,50 @@ async def dialogue(request: DialogueRequest) -> DialogueResult:
             "confidence": {"type": "number"},
             "reply": {"type": "string"},
         },
-        "required": ["category", "location", "injury", "emergency", "intent", "confidence", "reply"],
+        "required": [
+            "category",
+            "location",
+            "injury",
+            "emergency",
+            "intent",
+            "confidence",
+            "reply",
+        ],
         "additionalProperties": False,
     }
     step_guidance = {
         "issue": "Ask what civic problem the citizen wants to report. Do not ask for location yet.",
-        "place": "Ask only where the reported problem is. Request a nearby landmark, street, or area. Do not ask them to repeat the problem.",
-        "injury": "Ask only whether anyone was injured. Do not ask again for the problem or location.",
-        "confirm": "Read back the known problem, location, and injury answer, then ask for a clear yes or no. Do not introduce facts that the citizen did not provide.",
+        "place": (
+            "Ask only where the reported problem is. Request a nearby landmark, street, "
+            "or area. Do not ask them to repeat the problem."
+        ),
+        "injury": (
+            "Ask only whether anyone was injured. Do not ask again for the problem or location."
+        ),
+        "confirm": (
+            "Read back the known problem, location, and injury answer, then ask for a clear "
+            "yes or no. Do not introduce facts that the citizen did not provide."
+        ),
     }.get(request.step, "Ask one short question for the next missing detail.")
     system = (
         "You are the multilingual intake assistant for Awaaz Setu, a civic complaint service. "
-        "Understand the citizen's meaning across Indian languages, native scripts, and code-mixed speech. "
-        "Keep the conversation in the requested language; do not ask the citizen to switch languages. "
+        "Understand the citizen's meaning across Indian languages, native scripts, and "
+        "code-mixed speech. Keep the conversation in the requested language; do not ask the "
+        "citizen to switch languages. "
         "Use simple, natural wording and ask only one short question at a time. If a transcript is "
         "unclear, ask the citizen to repeat or clarify instead of guessing or inventing facts. "
-        "The supplied step is authoritative: " + step_guidance + " "
-        + ("For English, use clear conversational Indian English, short sentences, familiar words, and no bureaucratic jargon. " if request.language == "en-IN" else "")
+        "The supplied step is authoritative: "
+        + step_guidance
+        + " "
+        + (
+            "For English, use clear conversational Indian English, short sentences, familiar "
+            "words, and no bureaucratic jargon. "
+            if request.language == "en-IN"
+            else ""
+        )
         + "Understand this turn in context. Ask only for the next missing item: problem, location, "
-        "whether anyone was injured, then read back the captured facts and ask for explicit confirmation. Never say "
+        "whether anyone was injured, then read back the captured facts and ask for explicit "
+        "confirmation. Never say "
         "a ticket was filed. Set emergency true for fire, electrocution, fallen live wires or "
         "immediate danger; reply that they should call India's 112 emergency number. Return only "
         "the required JSON, with a short reply in the requested language."
@@ -148,7 +176,10 @@ async def dialogue(request: DialogueRequest) -> DialogueResult:
         ],
         "temperature": 0.1,
         "max_tokens": 220,
-        "response_format": {"type": "json_schema", "json_schema": {"name": "awaaz_intake_turn", "strict": True, "schema": schema}},
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "awaaz_intake_turn", "strict": True, "schema": schema},
+        },
     }
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=2.0)) as client:
@@ -164,31 +195,42 @@ async def dialogue(request: DialogueRequest) -> DialogueResult:
             return DialogueResult.model_validate_json(content)
     except (httpx.HTTPError, KeyError, ValueError) as exc:
         log.exception("Sarvam dialogue request failed")
-        raise HTTPException(status_code=502, detail="AI assistant is temporarily unavailable") from exc
+        raise HTTPException(
+            status_code=502, detail="AI assistant is temporarily unavailable"
+        ) from exc
 
 
 @app.post("/speak", dependencies=[Depends(require_team_token)])
 async def speak(request: SpeakRequest) -> Response:
     """Return Sarvam Bulbul audio when configured; otherwise report key-not-set."""
     if not settings.sarvam_api_key:
-        raise HTTPException(status_code=503, detail="SARVAM_API_KEY is not set; use browser speech fallback")
+        raise HTTPException(
+            status_code=503, detail="SARVAM_API_KEY is not set; use browser speech fallback"
+        )
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=2.0)) as client:
             response = await client.post(
                 f"{SARVAM_API}/text-to-speech/stream",
                 headers={"api-subscription-key": settings.sarvam_api_key},
-                json={"text": request.text, "language_code": request.language, "model": settings.sarvam_tts_model, "output_audio_codec": "mp3"},
+                json={
+                    "text": request.text,
+                    "language_code": request.language,
+                    "model": settings.sarvam_tts_model,
+                    "output_audio_codec": "mp3",
+                },
             )
             response.raise_for_status()
             return Response(content=response.content, media_type="audio/mpeg")
     except httpx.HTTPError as exc:
         log.exception("Sarvam speech synthesis failed")
-        raise HTTPException(status_code=502, detail="Speech synthesis is temporarily unavailable") from exc
+        raise HTTPException(
+            status_code=502, detail="Speech synthesis is temporarily unavailable"
+        ) from exc
 
 
 @app.post("/transcribe", response_model=Transcription, dependencies=[Depends(require_team_token)])
 async def transcribe(
-    audio: UploadFile = File(...),
+    audio: Annotated[UploadFile, File()],
     language: str | None = Form(default=None),
     context: str | None = Form(default=None),
 ) -> Transcription:
@@ -208,7 +250,9 @@ async def transcribe(
                     transcription_data = {"model": "saaras:v4", "mode": "transcribe"}
                     if bengaluru_location:
                         transcription_data["mode"] = "codemix"
-                        transcription_data["keyterms"] = json.dumps(SPEECH_KEYTERMS, ensure_ascii=False)
+                        transcription_data["keyterms"] = json.dumps(
+                            SPEECH_KEYTERMS, ensure_ascii=False
+                        )
                     # Saaras detects the language when no code is supplied. This
                     # is used for the first turn of an automatically detected call.
                     if language and language.lower() not in {"unknown", "auto"}:
@@ -219,10 +263,20 @@ async def transcribe(
                         data=transcription_data,
                         # Sarvam accepts audio/webm, but rejects the browser's
                         # audio/webm;codecs=opus MIME parameter.
-                        files={"file": (audio.filename or "utterance.webm", data, (audio.content_type or "audio/webm").split(";")[0])},
+                        files={
+                            "file": (
+                                audio.filename or "utterance.webm",
+                                data,
+                                (audio.content_type or "audio/webm").split(";")[0],
+                            )
+                        },
                     )
                     if response.is_error:
-                        log.warning("Sarvam STT rejected audio: status=%d body=%s", response.status_code, response.text[:1000])
+                        log.warning(
+                            "Sarvam STT rejected audio: status=%d body=%s",
+                            response.status_code,
+                            response.text[:1000],
+                        )
                     response.raise_for_status()
                     result = response.json()
                     return Transcription(
@@ -242,7 +296,9 @@ async def transcribe(
             def run_transcription() -> tuple[str, str, float, float]:
                 segments, info = whisper.transcribe(
                     temp.name,
-                    language=(language.split("-")[0] if language and language != "unknown" else None),
+                    language=(
+                        language.split("-")[0] if language and language != "unknown" else None
+                    ),
                     vad_filter=True,
                     beam_size=1,
                     hotwords=", ".join(SPEECH_KEYTERMS) if bengaluru_location else None,
