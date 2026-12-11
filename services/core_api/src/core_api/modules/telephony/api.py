@@ -64,7 +64,10 @@ async def vobiz_answer(request: Request, db: AsyncSession = Depends(get_session)
     # Vobiz doesn't document the answer-URL parameter names; log the keys on the first call.
     call_sid = p.get("CallUUID") or p.get("CallUuid") or p.get("call_uuid")
     log.info("vobiz answer params: keys=%s call_uuid=%s", sorted(p), call_sid)
-    sid = await _new_session(db, call_sid, p.get("From") or p.get("from"))
+    # The citizen is "From" on a call they make, but "To" on a call we place to them.
+    outbound = (p.get("Direction") or "").lower() == "outbound"
+    citizen = p.get("To") if outbound else p.get("From") or p.get("from")
+    sid = await _new_session(db, call_sid, citizen)
     ws_url = escape(_voice_url(sid, TelephonyProvider.VOBIZ))  # '&' must be '&amp;' in XML
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'

@@ -196,6 +196,14 @@ def test_low_confidence_category_is_asked_again():
     assert keys(a) == ["not_understood"] and d.draft.category is None
 
 
+def test_one_word_answer_after_being_asked_again_is_taken():
+    """From a real outbound test call: "नाली" after the reprompt opened the keypad menu."""
+    d = Dialogue()
+    assert keys(d.on_utterance("घर का बाजू में है", U(None, confidence=0.3))) == ["not_understood"]
+    a = d.on_utterance("नाली", U(Category.DRAIN, confidence=0.5))
+    assert d.draft.category == Category.DRAIN and keys(a) == ["ask_location"]
+
+
 def test_injury_from_words_or_keypad():
     d = Dialogue()
     d.on_utterance("gaddha hai sony world ke paas", U(Category.POTHOLE, "sony world"), [SONY])

@@ -512,7 +512,10 @@ class Dialogue:
     ) -> list[Action]:
         d = self.draft
         learned = False
-        sure = understood.confidence >= CATEGORY_CONFIDENCE
+        # After "sorry, what is the problem? pothole, water, ..." a one-word answer is a
+        # direct reply to the question, as in the keypad menu: short sentences score 0.5.
+        asked_again = self.stage == Stage.ISSUE and self.issue_misses > 0
+        sure = understood.confidence >= CATEGORY_CONFIDENCE or asked_again
         if (
             understood.category is not None
             and sure
