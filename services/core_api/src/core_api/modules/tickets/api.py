@@ -9,18 +9,22 @@ from sqlalchemy import case, exists, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaaz_contracts.models import (
+    ActorKind,
     Category,
     LocationSource,
     Priority,
     ReporterView,
     TicketDetail,
+    TicketEventKind,
     TicketLocationUpdate,
     TicketSummary,
     WardStatus,
     WardSummary,
 )
 from core_api.db.models import BengaluruWard, Complaint, Landmark, Ticket
+from core_api.db.models import Officer as OfficerRow
 from core_api.db.session import get_session
+from core_api.events import history
 from core_api.modules.auth.deps import current_citizen_phone, current_officer
 from core_api.modules.geo.service import add_alias, index
 from core_api.settings import settings
@@ -220,9 +224,12 @@ async def ticket_detail(ticket_id: UUID, db: AsyncSession = Depends(get_session)
     return TicketDetail(**_summary(row), reporters=reporters)
 
 
-@router.patch("/tickets/{ticket_id}/location", response_model=TicketSummary, dependencies=Officer)
+@router.patch("/tickets/{ticket_id}/location", response_model=TicketSummary)
 async def set_location(
-    ticket_id: UUID, body: TicketLocationUpdate, db: AsyncSession = Depends(get_session)
+    ticket_id: UUID,
+    body: TicketLocationUpdate,
+    officer: OfficerRow = Depends(current_officer),
+    db: AsyncSession = Depends(get_session),
 ) -> TicketSummary:
     async with db.begin():
         ticket = await db.get(Ticket, ticket_id, with_for_update=True)
@@ -251,6 +258,15 @@ async def set_location(
             lat, lng = body.lat, body.lng
         ticket.location = func.ST_GeogFromText(f"SRID=4326;POINT({lng} {lat})")
         ticket.needs_review = False
+        db.add(
+            history(
+                ticket.id,
+                TicketEventKind.LOCATION_SET,
+                actor=ActorKind.OFFICER,
+                officer_id=officer.id,
+                data={"landmark_id": body.landmark_id, "lat": lat, "lng": lng},
+            )
+        )
     row = (await db.execute(_summary_query()[0].where(Ticket.id == ticket_id))).one()
     return TicketSummary(**_summary(row))
 

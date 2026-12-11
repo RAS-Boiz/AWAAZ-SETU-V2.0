@@ -17,6 +17,7 @@ import {
 } from "../../officer";
 import OfficerSignIn from "../../officer-sign-in";
 import { DueText, PriorityBadge } from "../../ticket-badges";
+import { StatusPanel, TicketHistory } from "../../ticket-lifecycle";
 import { wardStatusLabel } from "../../ward-label";
 
 const TicketMap = dynamic(() => import("../../ticket-map"), {
@@ -63,7 +64,7 @@ export default function TicketPage() {
         </div>
       )}
       {!ticket && !error && <p role="status" className="py-16 text-center text-slate-600">Loading the ticket…</p>}
-      {ticket && <TicketView ticket={ticket} onChanged={setTicket} onSignedOut={expired} />}
+      {ticket && <TicketView ticket={ticket} onChanged={setTicket} onReload={load} onSignedOut={expired} />}
     </main>
   );
 }
@@ -71,13 +72,20 @@ export default function TicketPage() {
 function TicketView({
   ticket,
   onChanged,
+  onReload,
   onSignedOut,
 }: {
   ticket: TicketDetail;
   onChanged: (t: TicketDetail) => void;
+  onReload: () => Promise<void>;
   onSignedOut: () => void;
 }) {
   const status = statusStyle(ticket.status);
+  const [version, setVersion] = useState(0);
+  const reload = useCallback(async () => {
+    await onReload();
+    setVersion((v) => v + 1);
+  }, [onReload]);
   const place = ticket.landmark_name || ticket.place_text;
   return (
     <>
@@ -109,6 +117,8 @@ function TicketView({
         </Fact>
       </dl>
 
+      <StatusPanel ticketId={ticket.id} status={ticket.status} onChanged={reload} onSignedOut={onSignedOut} />
+
       <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_1.1fr]">
         <section aria-labelledby="reporters-heading">
           <h2 id="reporters-heading" className="text-xl font-semibold text-navy-950">What callers said</h2>
@@ -132,9 +142,11 @@ function TicketView({
             {place ?? <span className="text-slate-500">No place given</span>}
             <span className="block text-sm text-slate-500">{wardStatusLabel(ticket.ward, ticket.suggested_wards)}</span>
           </p>
-          <LocationFixer ticket={ticket} onChanged={onChanged} onSignedOut={onSignedOut} />
+          <LocationFixer ticket={ticket} onChanged={(t) => { onChanged(t); setVersion((v) => v + 1); }} onSignedOut={onSignedOut} />
         </section>
       </div>
+
+      <TicketHistory ticketId={ticket.id} version={version} onSignedOut={onSignedOut} />
     </>
   );
 }
