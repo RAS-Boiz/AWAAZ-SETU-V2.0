@@ -13,6 +13,7 @@ from core_api.modules.callbacks.api import router as callbacks_router
 from core_api.modules.complaints.api import router as complaints_router
 from core_api.modules.geo.api import router as geo_router
 from core_api.modules.geo.service import seed_landmarks
+from core_api.modules.lifecycle.api import router as lifecycle_router
 from core_api.modules.recordings.api import router as recordings_router
 from core_api.modules.routing.rules import seed_rules
 from core_api.modules.telephony.api import router as telephony_router
@@ -65,6 +66,7 @@ app.include_router(complaints_router)
 app.include_router(callbacks_router)
 app.include_router(telephony_router)
 app.include_router(tickets_router)
+app.include_router(lifecycle_router)
 app.include_router(understanding_router)
 app.include_router(geo_router)
 app.include_router(recordings_router)
