@@ -91,5 +91,3 @@ jobs:
             docker compose -f compose.staging.yml up -d --remove-orphans
             # Apply Caddyfile changes without dropping connections.
             docker compose -f compose.staging.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile
-            # Each deploy leaves the previous images untagged; 80 of them filled the disk once.
-            docker image prune -f
