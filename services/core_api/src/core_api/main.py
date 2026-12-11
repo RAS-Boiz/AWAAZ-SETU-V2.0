@@ -49,6 +49,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 if not settings.core_api_service_token:
     log.error("CORE_API_SERVICE_TOKEN is not set: the voice agent cannot file phone complaints")
+if not settings.citizen_data_key:
+    log.warning("CITIZEN_DATA_KEY is not set: complaints are filed without a citizen record")
 
 app = FastAPI(title="Awaaz Setu Core API", version="0.2.0", lifespan=lifespan)
 app.add_middleware(

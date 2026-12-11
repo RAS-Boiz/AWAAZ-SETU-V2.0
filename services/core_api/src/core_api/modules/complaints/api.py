@@ -41,6 +41,7 @@ from core_api.db.session import get_session
 from core_api.embeddings import embedder
 from core_api.modules.auth.deps import Reporter, current_reporter
 from core_api.modules.callbacks.api import new_callback
+from core_api.modules.citizens.service import upsert_citizen
 from core_api.modules.geo.service import CachedLandmark, index
 from core_api.modules.routing.rules import route_for
 from core_api.settings import settings
@@ -208,6 +209,7 @@ async def create_complaint(
                 call = await db.get(CallSession, body.session_id)
                 caller_phone = (call.caller_phone if call else None) or caller_phone
 
+            citizen_id = await upsert_citizen(db, caller_phone, body.lang)
             gps = body.lat is not None and body.lng is not None
             complaint = Complaint(
                 ticket_id=ticket.id,
@@ -226,6 +228,7 @@ async def create_complaint(
                 summary_en=body.summary_en or None,
                 landmark_id=landmark.id if landmark else None,
                 embedding=embedding,
+                citizen_id=citizen_id,
             )
             db.add(complaint)
             await db.flush()

@@ -80,3 +80,24 @@ def test_week1_complaint_payload_still_valid() -> None:
     assert m.landmark_id is None and m.injury is False and not m.needs_review
     stored = {"complaint_id": str(uuid4()), "ticket_id": str(uuid4()), "ticket_number": "AS-1"}
     assert ComplaintCreated.model_validate(stored).department == ""
+
+
+def test_ticket_status_transitions() -> None:
+    from awaaz_contracts.models import ALLOWED_TRANSITIONS, TicketStatus, can_transition
+
+    assert set(ALLOWED_TRANSITIONS) == set(TicketStatus)
+    assert can_transition(TicketStatus.IN_PROGRESS, TicketStatus.RESOLVED)
+    assert can_transition(TicketStatus.RESOLVED, TicketStatus.REOPENED)
+    assert not can_transition(TicketStatus.NEW, TicketStatus.RESOLVED)  # work must start first
+    assert not can_transition(TicketStatus.REJECTED, TicketStatus.REOPENED)
+
+
+def test_status_change_other_needs_a_note() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from awaaz_contracts.models import StatusChange
+
+    with pytest.raises(ValidationError):
+        StatusChange(status="in_progress", note_code="other")
+    assert StatusChange(status="in_progress", note_code="other", note="road closed").note

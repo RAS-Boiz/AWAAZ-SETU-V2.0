@@ -270,3 +270,146 @@ class LandmarkInfo(BaseModel):
 class RecordingUrl(BaseModel):
     url: str
     expires_at: datetime
+
+
+# ---------------------------------------------------------------------------------------------
+# Contracts v2: ticket lifecycle, citizens, notifications and outbound calls.
+# ---------------------------------------------------------------------------------------------
+
+
+class TicketStatus(StrEnum):
+    NEW = "new"
+    ACKNOWLEDGED = "acknowledged"  # an officer has seen it
+    IN_PROGRESS = "in_progress"  # work has started
+    RESOLVED = "resolved"  # the officer says it's fixed (with a photo); citizens verify next
+    CLOSED = "closed"  # citizens confirmed the fix, or nobody disputed it in time
+    REOPENED = "reopened"  # citizens said it isn't fixed, or an appeal succeeded
+    REJECTED = "rejected"  # not a civic issue, a duplicate, or impossible to locate
+
+
+# Which status can follow which. Anything else is refused with 409.
+ALLOWED_TRANSITIONS: dict[TicketStatus, frozenset[TicketStatus]] = {
+    TicketStatus.NEW: frozenset(
+        {TicketStatus.ACKNOWLEDGED, TicketStatus.IN_PROGRESS, TicketStatus.REJECTED}
+    ),
+    TicketStatus.ACKNOWLEDGED: frozenset({TicketStatus.IN_PROGRESS, TicketStatus.REJECTED}),
+    TicketStatus.IN_PROGRESS: frozenset({TicketStatus.RESOLVED}),
+    TicketStatus.RESOLVED: frozenset({TicketStatus.CLOSED, TicketStatus.REOPENED}),
+    TicketStatus.REOPENED: frozenset({TicketStatus.IN_PROGRESS, TicketStatus.RESOLVED}),
+    TicketStatus.CLOSED: frozenset({TicketStatus.REOPENED}),
+    TicketStatus.REJECTED: frozenset(),
+}
+
+# Tickets in these states still accept new reporters (grouping).
+OPEN_STATUSES = frozenset(
+    {
+        TicketStatus.NEW,
+        TicketStatus.ACKNOWLEDGED,
+        TicketStatus.IN_PROGRESS,
+        TicketStatus.REOPENED,
+    }
+)
+
+
+def can_transition(current: TicketStatus, new: TicketStatus) -> bool:
+    return new in ALLOWED_TRANSITIONS[current]
+
+
+class NoteCode(StrEnum):
+    """Preset notes an officer picks when changing a status (the dashboard's dropdown)."""
+
+    CREW_ASSIGNED = "crew_assigned"
+    WORK_STARTED = "work_started"
+    MATERIAL_AWAITED = "material_awaited"
+    WAITING_OTHER_DEPARTMENT = "waiting_other_department"
+    FIXED = "fixed"
+    FIXED_TEMPORARILY = "fixed_temporarily"
+    DUPLICATE = "duplicate"
+    NOT_CIVIC_ISSUE = "not_civic_issue"
+    CANNOT_LOCATE = "cannot_locate"
+    CITIZENS_CONFIRMED = "citizens_confirmed"  # set by the verify campaign
+    CITIZENS_DISPUTED = "citizens_disputed"  # set by the verify campaign
+    OTHER = "other"  # needs a written note
+
+
+class StatusChange(BaseModel):
+    """PATCH /tickets/{id}/status. Resolving needs a photo (422 without one)."""
+
+    status: TicketStatus
+    note_code: NoteCode
+    note: str | None = Field(default=None, max_length=1000)
+    photo_key: str | None = Field(default=None, max_length=300)  # from the photo upload
+
+    @model_validator(mode="after")
+    def other_needs_text(self) -> Self:
+        if self.note_code == NoteCode.OTHER and not (self.note or "").strip():
+            raise ValueError("note_code 'other' needs a written note")
+        return self
+
+
+class TicketEventKind(StrEnum):
+    CREATED = "created"
+    REPORTER_JOINED = "reporter_joined"
+    STATUS_CHANGED = "status_changed"
+    PRIORITY_CHANGED = "priority_changed"
+    LOCATION_SET = "location_set"
+    CITIZEN_NOTIFIED = "citizen_notified"
+
+
+class ActorKind(StrEnum):
+    OFFICER = "officer"
+    SYSTEM = "system"  # workflows and the voice agent
+    CITIZEN = "citizen"
+
+
+class TicketEventView(BaseModel):
+    """One line of a ticket's history on the dashboard."""
+
+    id: int
+    kind: TicketEventKind
+    created_at: datetime
+    actor_kind: ActorKind
+    actor_name: str | None = None  # officer name
+    from_status: TicketStatus | None = None
+    to_status: TicketStatus | None = None
+    note_code: NoteCode | None = None
+    note: str | None = None
+    has_photo: bool = False
+    data: dict[str, Any] = {}
+
+
+class NotificationChannel(StrEnum):
+    VOICE = "voice"
+    SMS = "sms"
+    WHATSAPP = "whatsapp"
+
+
+class NotificationStatus(StrEnum):
+    PENDING = "pending"
+    SENT = "sent"  # handed to the provider / call placed
+    DELIVERED = "delivered"  # answered call, or delivery receipt
+    FAILED = "failed"  # out of attempts
+    SKIPPED = "skipped"  # do-not-contact, quiet hours expired, or no phone
+
+
+class TemplateKey(StrEnum):
+    """What a notification says. Rows in message_templates per language and channel."""
+
+    NOTIFY_IN_PROGRESS = "notify_in_progress"
+    NOTIFY_RESOLVED = "notify_resolved"
+    VERIFY_QUESTION = "verify_question"
+
+
+class CreateSession(BaseModel):
+    """POST /sessions: a workflow asks for an outbound call to a citizen about a ticket."""
+
+    citizen_id: UUID
+    ticket_id: UUID
+    mode: CallMode
+    template_key: TemplateKey | None = None
+    notification_id: UUID | None = None  # lets call status callbacks update the notification
+
+
+class SessionCreated(BaseModel):
+    session_id: str
+    stream_url: str

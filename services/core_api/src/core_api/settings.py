@@ -49,5 +49,11 @@ class Settings(BaseSettings):
     # Honoured only with MESSAGING_PROVIDER=fake.
     auth_otp_echo: bool = False
 
+    # Citizens: a Fernet key (CITIZEN_DATA_KEY) that encrypts phone numbers and keys their
+    # hash. Generate one with `python -m core_api.modules.citizens.keygen`. Empty: complaints
+    # are filed without a citizen record (run the backfill once a key is set). Never change
+    # it once set: existing rows could no longer be found or decrypted.
+    citizen_data_key: str = ""
+
 
 settings = Settings()
