@@ -50,11 +50,12 @@ services:
     environment:
       EMBEDDING_CACHE_DIR: /models  # ~240 MB, downloaded on first start
       RECORDINGS_DIR: /data/recordings
+      PHOTOS_DIR: /data/photos
       PUBLIC_API_BASE: https://api-staging.awaazsetu.in
       # Officer sign-in: the cookie is HTTPS-only; dash-staging and api-staging are same-site.
       SESSION_COOKIE_SECURE: "true"
       CORE_API_SERVICE_TOKEN: ${CORE_API_SERVICE_TOKEN:?set CORE_API_SERVICE_TOKEN in .env}
-    volumes: [embedding_models:/models, recordings:/data/recordings]
+    volumes: [embedding_models:/models, recordings:/data/recordings, photos:/data/photos]
     depends_on: { postgres: { condition: service_healthy } }
 
   outbox_relay:
@@ -101,4 +102,4 @@ services:
 
 volumes:
   { pgdata: {}, redisdata: {}, temporaldata: {}, caddy_data: {}, whisper_models: {},
-    embedding_models: {}, recordings: {} }
+    embedding_models: {}, recordings: {}, photos: {} }

@@ -18,16 +18,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaaz_contracts.events import (
-    EventEnvelope,
     EventType,
     ReporterJoined,
     TicketPriorityChanged,
 )
 from awaaz_contracts.models import (
+    OPEN_STATUSES,
     ComplaintCreated,
     CreateComplaint,
     LocationSource,
     Priority,
+    TicketEventKind,
 )
 from core_api.db.models import (
     CallSession,
@@ -39,6 +40,7 @@ from core_api.db.models import (
 )
 from core_api.db.session import get_session
 from core_api.embeddings import embedder
+from core_api.events import history, outbox_event
 from core_api.modules.auth.deps import Reporter, current_reporter
 from core_api.modules.callbacks.api import new_callback
 from core_api.modules.citizens.service import upsert_citizen
@@ -63,11 +65,6 @@ def priority_for(injury: bool, emergency: bool, reporters: int) -> Priority:
 def _point(lat: float, lng: float) -> Any:
     # lat/lng are validated floats (contracts), so formatting them into WKT is safe.
     return func.ST_GeogFromText(f"SRID=4326;POINT({lng} {lat})")
-
-
-def _event(type_: str, aggregate: str, data: dict[str, Any]) -> Outbox:
-    event = EventEnvelope(type=type_, data=data)
-    return Outbox(aggregate_id=aggregate, type=event.type, payload=event.model_dump(mode="json"))
 
 
 async def _stored_response(db: AsyncSession, key: str) -> ComplaintCreated | None:
@@ -107,7 +104,7 @@ async def _find_group(
         .where(
             Ticket.city_id == settings.city_id,
             Ticket.category == category,
-            Ticket.status != "closed",
+            Ticket.status.in_([s.value for s in OPEN_STATUSES]),
             Ticket.created_at > func.now() - timedelta(days=settings.group_days),
             Ticket.location.is_not(None),
             Ticket.embedding.is_not(None),
@@ -245,6 +242,25 @@ async def create_complaint(
                 )
 
             number = f"AS-{ticket.number}"
+            db.add(
+                history(
+                    ticket.id,
+                    TicketEventKind.REPORTER_JOINED if is_duplicate else TicketEventKind.CREATED,
+                    data={
+                        "complaint_id": str(complaint.id),
+                        "reporter_count": ticket.reporter_count,
+                        "lang": body.lang,
+                    },
+                )
+            )
+            if after != before:
+                db.add(
+                    history(
+                        ticket.id,
+                        TicketEventKind.PRIORITY_CHANGED,
+                        data={"from": before.value, "to": after.value},
+                    )
+                )
             if is_duplicate:
                 joined = ReporterJoined(
                     ticket_id=str(ticket.id),
@@ -252,14 +268,14 @@ async def create_complaint(
                     reporter_count=ticket.reporter_count,
                 )
                 events.append(
-                    _event(EventType.REPORTER_JOINED, str(ticket.id), joined.model_dump())
+                    outbox_event(EventType.REPORTER_JOINED, str(ticket.id), joined.model_dump())
                 )
                 if after != before:
                     changed = TicketPriorityChanged(
                         ticket_id=str(ticket.id), from_=before.value, to=after.value
                     )
                     events.append(
-                        _event(
+                        outbox_event(
                             EventType.TICKET_PRIORITY_CHANGED,
                             str(ticket.id),
                             changed.model_dump(by_alias=True),
@@ -267,7 +283,7 @@ async def create_complaint(
                     )
             else:
                 events.append(
-                    _event(
+                    outbox_event(
                         EventType.TICKET_CREATED,
                         str(ticket.id),
                         {

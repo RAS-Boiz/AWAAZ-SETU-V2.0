@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     # Recordings: the voice agent uploads them with CORE_API_SERVICE_TOKEN; links are signed
     # with it too.
     recordings_dir: str = "/data/recordings"
+    photos_dir: str = "/data/photos"  # officers' resolution photos (S3 later)
     public_api_base: str = "http://localhost:8000"
 
     # Server-to-server token the voice agent sends when it files a phone complaint.
