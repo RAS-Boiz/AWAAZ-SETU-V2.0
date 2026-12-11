@@ -17,6 +17,7 @@ type TextSize = (typeof textSizes)[number]["id"];
 const navItems = [
   { href: "/citizen", label: "Report a problem" },
   { href: "/", label: "Officer dashboard" },
+  { href: "/callbacks", label: "Callbacks" },
 ];
 
 export default function SiteHeader() {

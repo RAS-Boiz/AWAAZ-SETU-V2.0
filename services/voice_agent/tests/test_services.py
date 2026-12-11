@@ -105,3 +105,44 @@ async def test_speech_calls_and_cache(monkeypatch):
     assert first == again and len(first) == 1600
     assert [r.url.path for r in calls] == ["/transcribe", "/speak/pcm"]  # cached the second time
     assert all(r.headers["Authorization"] == "Bearer team" for r in calls)
+
+
+async def test_callback_request_retries_a_server_error(core):
+    from awaaz_contracts.models import CallbackReason
+
+    calls, replies = core
+    replies += [httpx.Response(502), httpx.Response(201)]
+    await services.request_callback("s9", "unknown", CallbackReason.SILENCE, "")
+    assert [r.url.path for r in calls] == ["/callbacks", "/callbacks"]
+    assert json.loads(calls[0].content) == {
+        "session_id": "s9",
+        "caller_phone": "unknown",
+        "reason": "silence",
+        "transcript": "",
+    }
+    assert calls[0].headers["Authorization"] == "Bearer svc"
+
+
+async def test_session_is_saved_with_a_ttl(monkeypatch):
+    saved: dict[str, tuple[str, int]] = {}
+
+    class FakeRedis:
+        async def set(self, key: str, value: str, ex: int) -> None:
+            saved[key] = (value, ex)
+
+    monkeypatch.setattr(services, "_session_store", lambda: FakeRedis())
+    await services.save_session("s1", {"stage": "confirm", "draft": {"category": "water"}})
+    value, ttl = saved["session:s1"]
+    assert json.loads(value)["stage"] == "confirm" and ttl == 3600
+
+
+async def test_session_save_never_breaks_a_call(monkeypatch):
+    class DownRedis:
+        async def set(self, *a, **kw) -> None:
+            raise ConnectionError("redis down")
+
+    monkeypatch.setattr(services, "_session_store", lambda: DownRedis())
+    await services.save_session("s1", {})  # logged, not raised
+    monkeypatch.setattr(settings, "redis_url", "")
+    monkeypatch.undo()
+    assert services._session_store() is None  # no REDIS_URL in tests: nothing saved

@@ -6,13 +6,18 @@ Tests swap `core_api_transport` / `speech_transport` for httpx.MockTransport, or
 the functions themselves.
 """
 
+import json
 import logging
 from collections import OrderedDict
+from typing import Any
 
 import httpx
+from redis.asyncio import Redis
 
 from awaaz_contracts.models import (
+    CallbackReason,
     ComplaintCreated,
+    CreateCallback,
     CreateComplaint,
     GeoResolveResult,
     LandmarkMatch,
@@ -124,6 +129,57 @@ async def create_complaint(body: CreateComplaint) -> ComplaintCreated:
             last = exc
     assert last is not None
     raise last
+
+
+async def request_callback(
+    session: str, caller: str, reason: CallbackReason, transcript: str
+) -> None:
+    """Human fallback with no complaint: an officer calls back (idempotent per call)."""
+    body = CreateCallback(
+        session_id=session, caller_phone=caller, reason=reason, transcript=transcript
+    )
+    last: Exception | None = None
+    for _ in range(2):
+        try:
+            async with _core(settings.core_api_timeout_s) as c:
+                r = await c.post("/callbacks", json=body.model_dump(mode="json"))
+                r.raise_for_status()
+                return
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code < 500:
+                raise
+            last = exc
+        except httpx.HTTPError as exc:
+            last = exc
+    assert last is not None
+    raise last
+
+
+_redis: Redis | None = None
+
+
+def _session_store() -> Redis | None:
+    global _redis
+    if not settings.redis_url:
+        return None
+    if _redis is None:
+        _redis = Redis.from_url(settings.redis_url, socket_timeout=1.0, socket_connect_timeout=1.0)
+    return _redis
+
+
+async def save_session(session: str, state: dict[str, Any]) -> None:
+    """Redis `session:{id}` with a 1-hour TTL. Best effort: a Redis outage never stops a call."""
+    store = _session_store()
+    if store is None:
+        return
+    try:
+        await store.set(
+            f"session:{session}",
+            json.dumps(state, ensure_ascii=False, default=str),
+            ex=settings.session_ttl_s,
+        )
+    except Exception as exc:
+        log.warning("session save failed: session=%s error=%s", session, exc)
 
 
 async def upload_recording(session: str, audio: bytes) -> None:

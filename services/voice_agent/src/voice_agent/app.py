@@ -13,6 +13,8 @@ Two tasks per call:
   (the caller talks over a prompt -> clear it) and silence after a question;
 - the brain: one event at a time -> speech-to-text -> /understand + /geo/resolve ->
   the dialogue machine (dialogue.py) -> Bulbul speech or a recorded clip -> play.
+  When the Core API is slow it says "ek second" and retries once; after each turn the call's
+  state is saved to Redis as `session:{id}` (1 hour).
 Closing the socket ends the call (Vobiz: nothing follows <Stream>; Exotel: the flow moves on).
 """
 
@@ -21,7 +23,7 @@ import base64
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,7 +35,17 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from awaaz_contracts.models import CallMode, LandmarkMatch, TelephonyProvider, UnderstandResult
 from voice_agent import services
 from voice_agent.audio import BYTES_PER_MS, Segmenter, duration_ms
-from voice_agent.dialogue import Action, Dialogue, Hangup, P, Say, Submit
+from voice_agent.dialogue import (
+    CALLBACK_INTRO,
+    Action,
+    Dialogue,
+    Hangup,
+    P,
+    RequestCallback,
+    Say,
+    Submit,
+    callback_text,
+)
 from voice_agent.settings import settings
 
 logging.basicConfig(
@@ -55,8 +67,8 @@ FALLBACK_CLIPS = {
     "greeting": GREETING,
     "confirm": CONFIRM_PROMPT,
     "confirm_again": CONFIRM_PROMPT,
-    "fallback_offer": CONFIRM_PROMPT,
     "filed": FILED_PROMPT,
+    "callback_filed": FILED_PROMPT,
     "cancelled": CANCELLED_PROMPT,
 }
 # Prompts that never change: synthesised once at startup, so the first caller doesn't wait.
@@ -69,10 +81,15 @@ STATIC_PROMPTS = [
     P.NOT_HEARD + P.ASK_LOCATION,
     P.NOT_UNDERSTOOD + P.ASK_ISSUE,
     P.NOT_UNDERSTOOD + P.ASK_LOCATION,
+    P.NOT_UNDERSTOOD + P.CATEGORY_MENU,
+    P.NOT_HEARD + P.CATEGORY_MENU,
+    P.ONE_SECOND,
     P.EMERGENCY,
-    P.CORRECTION,
-    P.FALLBACK_OFFER,
+    P.WHICH_WRONG,
+    P.FIX_ISSUE,
+    P.FIX_LOCATION,
     P.CANCELLED,
+    *(callback_text(reason) for reason in CALLBACK_INTRO),
 ]
 # 8 kHz x 16-bit mono = 16 000 bytes/s. 3200 bytes = 200 ms. Exotel requires every chunk
 # we send to be a multiple of 320 bytes and at least 3.2 KB, otherwise audio can gap.
@@ -246,14 +263,12 @@ async def perform(call: Call, actions: list[Action], timing: dict[str, float]) -
             if "first_audio_ms" not in timing and "ended_at" in timing:
                 timing["first_audio_ms"] = (time.perf_counter() - timing["ended_at"]) * 1000
         elif isinstance(action, Submit):
-            body = call.dialogue.complaint(
-                call.session, call.caller or "unknown", action.needs_review
-            )
+            body = call.dialogue.complaint(call.session, call.caller or "unknown", action)
             try:
                 created = await services.create_complaint(body)
                 log.info(
                     "complaint filed: session=%s ticket=%s duplicate=%s reporters=%d "
-                    "priority=%s department=%s review=%s",
+                    "priority=%s department=%s review=%s callback=%s",
                     call.session,
                     created.ticket_number,
                     created.is_duplicate,
@@ -261,12 +276,24 @@ async def perform(call: Call, actions: list[Action], timing: dict[str, float]) -
                     created.priority,
                     created.department,
                     action.needs_review,
+                    action.callback,
                 )
-                more = call.dialogue.on_submitted(
-                    created.ticket_number, created.is_duplicate, created.reporter_count
-                )
+                more = call.dialogue.on_submitted(created)
             except Exception:
                 log.exception("complaint filing failed: session=%s", call.session)
+                more = call.dialogue.on_submit_failed()
+            if await perform(call, more, timing):
+                return True
+        elif isinstance(action, RequestCallback):
+            transcript = " / ".join(call.dialogue.draft.transcripts)
+            try:
+                await services.request_callback(
+                    call.session, call.caller or "unknown", action.reason, transcript
+                )
+                log.info("callback logged: session=%s reason=%s", call.session, action.reason)
+                more = call.dialogue.on_callback_logged()
+            except Exception:
+                log.exception("callback logging failed: session=%s", call.session)
                 more = call.dialogue.on_submit_failed()
             if await perform(call, more, timing):
                 return True
@@ -277,6 +304,41 @@ async def perform(call: Call, actions: list[Action], timing: dict[str, float]) -
             await asyncio.sleep(min(remaining_s + 0.5, 30.0))
             return True
     return False
+
+
+class CoreUnavailable(Exception):
+    pass
+
+
+async def say_filler(call: Call, timing: dict[str, float]) -> None:
+    """ "Ek second": once per turn, while the Core API is slow."""
+    if timing.get("filler"):
+        return
+    timing["filler"] = 1
+    await say(call, Say("one_second", P.ONE_SECOND))
+    if "first_audio_ms" not in timing and "ended_at" in timing:
+        timing["first_audio_ms"] = (time.perf_counter() - timing["ended_at"]) * 1000
+
+
+async def ask_core[T](
+    call: Call, timing: dict[str, float], name: str, make: Callable[[], Awaitable[T]]
+) -> T:
+    """One Core API call: "ek second" if it is slow, and one retry if it fails."""
+    for attempt in (1, 2):
+        task = asyncio.ensure_future(make())
+        if not timing.get("filler"):
+            done, _ = await asyncio.wait({task}, timeout=settings.filler_after_ms / 1000)
+            if not done:
+                await say_filler(call, timing)
+        try:
+            return await task
+        except Exception as exc:
+            log.warning(
+                "%s failed: session=%s attempt=%d error=%s", name, call.session, attempt, exc
+            )
+            if attempt == 1:
+                await say_filler(call, timing)
+    raise CoreUnavailable(name)
 
 
 async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -> list[Action]:
@@ -294,18 +356,23 @@ async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -
     understood: UnderstandResult | None = None
     if d.needs_understanding():
         t = time.perf_counter()
+        collected = d.collected()
         try:
-            understood = await services.understand(text, d.collected())
-        except Exception as exc:
-            log.warning("/understand failed: session=%s error=%s", call.session, exc)
-        timing["understand_ms"] = (time.perf_counter() - t) * 1000
+            understood = await ask_core(
+                call, timing, "/understand", lambda: services.understand(text, collected)
+            )
+        except CoreUnavailable:
+            log.warning("handing over: session=%s /understand unavailable", call.session)
+            return d.on_core_down(text)
+        finally:
+            timing["understand_ms"] = (time.perf_counter() - t) * 1000
     matches: list[LandmarkMatch] = []
     if query := d.place_query(text, understood):
         t = time.perf_counter()
         try:
-            matches = await services.resolve(query)
-        except Exception as exc:
-            log.warning("/geo/resolve failed: session=%s error=%s", call.session, exc)
+            matches = await ask_core(call, timing, "/geo/resolve", lambda: services.resolve(query))
+        except CoreUnavailable:
+            pass  # the caller's words are kept; an officer places it
         timing["geo_ms"] = (time.perf_counter() - t) * 1000
     log.info(
         "heard: session=%s stage=%s text=%r understood=%s places=%s",
@@ -318,10 +385,22 @@ async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -
     return d.on_utterance(text, understood, matches)
 
 
+async def save_session(call: Call) -> None:
+    await services.save_session(
+        call.session,
+        {
+            **call.dialogue.snapshot(),
+            "provider": call.provider.value,
+            "updated_at": time.time(),
+        },
+    )
+
+
 async def brain(call: Call) -> None:
     """Handles one event at a time, so the dialogue never sees two turns at once."""
     if await perform(call, call.dialogue.start(), {}):
         return
+    await save_session(call)
     call.listen_from_ms = call.play_end_ms
     while True:
         event = await call.events.get()
@@ -337,7 +416,9 @@ async def brain(call: Call) -> None:
             actions = call.dialogue.on_silence()
         else:
             actions = call.dialogue.on_timeout()
-        if await perform(call, actions, timing):
+        ended = await perform(call, actions, timing)
+        await save_session(call)
+        if ended:
             return
         if isinstance(event, Utterance):
             timing.pop("ended_at", None)

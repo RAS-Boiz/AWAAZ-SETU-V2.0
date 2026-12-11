@@ -10,6 +10,7 @@ dependencies = [
     "httpx>=0.28",
     "websockets>=13",
     "pydantic-settings>=2.6",
+    "redis>=5.2",
 ]
 
 [build-system]

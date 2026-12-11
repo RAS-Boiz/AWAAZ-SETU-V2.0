@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from core_api.db.session import SessionLocal
 from core_api.embeddings import embedder
 from core_api.modules.auth.api import router as auth_router
+from core_api.modules.callbacks.api import router as callbacks_router
 from core_api.modules.complaints.api import router as complaints_router
 from core_api.modules.geo.api import router as geo_router
 from core_api.modules.geo.service import seed_landmarks
@@ -59,6 +60,7 @@ app.add_middleware(
 )
 app.include_router(auth_router)
 app.include_router(complaints_router)
+app.include_router(callbacks_router)
 app.include_router(telephony_router)
 app.include_router(tickets_router)
 app.include_router(understanding_router)

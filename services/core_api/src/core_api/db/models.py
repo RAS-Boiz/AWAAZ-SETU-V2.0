@@ -218,3 +218,25 @@ class PhoneVerification(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Callback(Base):
+    """Human fallback: the voice agent promised "our staff will call you within 30 minutes"."""
+
+    __tablename__ = "callbacks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[str] = mapped_column(String, unique=True)  # one callback per call
+    caller_phone: Mapped[str | None] = mapped_column(String)
+    reason: Mapped[str] = mapped_column(String)
+    transcript: Mapped[str | None] = mapped_column(Text)
+    ticket_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tickets.id", ondelete="SET NULL")
+    )
+    status: Mapped[str] = mapped_column(String, default="pending")  # pending | done
+    note: Mapped[str | None] = mapped_column(Text)
+    done_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("officers.id", ondelete="SET NULL")
+    )
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
