@@ -399,3 +399,22 @@ async def test_one_failure_is_retried_silently_after_ek_second(server, fakes):
     assert fakes.spoken[1] == P.ONE_SECOND and "Sony World Signal" in fakes.spoken[2]
     assert fakes.sessions[-1]["stage"] == "confirm"  # saved after the turn
     assert fakes.sessions[-1]["draft"]["category"] == "water"
+
+
+async def test_final_state_is_saved_when_the_caller_hangs_up_during_the_goodbye(server, fakes):
+    fakes.tts_ms = 5000  # a long goodbye
+    fakes.heard += ["Sony World signal ke paas paani nahi aa raha"]
+    fakes.understood += [U(Category.WATER, "Sony World signal")]
+    fakes.places += [[SONY]]
+    async with websockets.connect(url(server, "hangup", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: len(fakes.spoken) == 1)
+        await phone.press("1")  # skip the long greeting
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 2)
+        await phone.press("1")
+        await until(lambda: len(fakes.filed) == 1)
+        await ws.send(json.dumps({"event": "stop"}))  # hangs up while the goodbye plays
+        await asyncio.wait_for(phone.closed.wait(), 5)
+    await until(lambda: fakes.sessions[-1]["outcome"] == "filed")

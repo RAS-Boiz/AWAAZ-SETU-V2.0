@@ -528,6 +528,7 @@ async def media_stream(
             await asyncio.wait({thinker})  # never raises: the outcome is read below
             if not thinker.cancelled() and thinker.exception() is not None:
                 log.error("dialogue crashed: session=%s", session, exc_info=thinker.exception())
+            await save_session(call)  # the final state, even if the caller hung up mid-goodbye
         with suppress(Exception):
             await ws.close()
         d = call.dialogue
