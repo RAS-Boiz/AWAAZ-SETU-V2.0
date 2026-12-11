@@ -49,3 +49,18 @@ async def test_vobiz_complaint_gets_caller_from_answer_url(client, count):
     r = await client.post("/complaints", json=body, headers=headers)
     assert r.status_code == 200
     assert await count("complaints", f"session_id = '{sid}' AND caller_phone = '919876543210'") == 1
+
+
+async def test_vobiz_outbound_call_records_the_citizen_not_our_number(client, count):
+    # From a real outbound test call: Vobiz sends our number as From and the citizen as To.
+    r = await client.post(
+        "/telephony/vobiz/answer",
+        data={
+            "CallUUID": "vz-out",
+            "Direction": "outbound",
+            "From": "918000000000",
+            "To": "919845012345",
+        },
+    )
+    assert r.status_code == 200
+    assert await count("call_sessions", "caller_phone = '919845012345'") == 1
