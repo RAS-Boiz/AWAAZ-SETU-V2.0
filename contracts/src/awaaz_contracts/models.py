@@ -375,14 +375,7 @@ class TicketEventView(BaseModel):
     note_code: NoteCode | None = None
     note: str | None = None
     has_photo: bool = False
-    photo_url: str | None = None  # signed, valid for an hour
     data: dict[str, Any] = {}
-
-
-class PhotoUploaded(BaseModel):
-    """POST /tickets/{id}/photos: pass photo_key to the status change."""
-
-    photo_key: str
 
 
 class NotificationChannel(StrEnum):
