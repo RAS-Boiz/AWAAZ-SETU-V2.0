@@ -22,6 +22,7 @@ os.environ["DATABASE_URL"] = _dev_url.set(database=TEST_DB).render_as_string(hid
 os.environ["CORE_API_SERVICE_TOKEN"] = "test-service-token"
 os.environ["MESSAGING_PROVIDER"] = "fake"
 os.environ["AUTH_OTP_ECHO"] = "true"  # tests read the code from the response
+os.environ["CITIZEN_DATA_KEY"] = "q6mOVWeIs3Rr0oyrm1KZ8B-pv8xN6jHQXxS0wq3jmZ0="  # test only
 
 import asyncpg  # noqa: E402
 import pytest  # noqa: E402
@@ -92,9 +93,10 @@ async def sessionmaker() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "TRUNCATE callbacks, ticket_reporters, complaints, tickets, outbox, "
-                "idempotency_keys, "
-                "call_sessions, auth_sessions, phone_verifications, officers, bengaluru_wards "
+                "TRUNCATE notifications, ticket_events, callbacks, ticket_reporters, complaints, "
+                "tickets, outbox, idempotency_keys, "
+                "call_sessions, auth_sessions, phone_verifications, officers, bengaluru_wards, "
+                "citizens "
                 "RESTART IDENTITY CASCADE"
             )
         )

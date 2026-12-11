@@ -104,6 +104,11 @@ class Complaint(Base):
     summary_en: Mapped[str | None] = mapped_column(Text)
     landmark_id: Mapped[int | None] = mapped_column(ForeignKey("landmarks.id"))
     embedding: Mapped[Any] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+    # Contracts v2: who called. NULL for complaints filed before citizens existed (until the
+    # backfill runs) or while CITIZEN_DATA_KEY is unset.
+    citizen_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("citizens.id", ondelete="SET NULL"), index=True
+    )
 
 
 class Landmark(Base):
@@ -239,4 +244,93 @@ class Callback(Base):
         UUID(as_uuid=True), ForeignKey("officers.id", ondelete="SET NULL")
     )
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Citizen(Base):
+    """One person, keyed by phone. The number is never stored in plain text here: a keyed
+    hash finds the row, and an encrypted copy lets outbound calls dial it."""
+
+    __tablename__ = "citizens"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    phone_hash: Mapped[str] = mapped_column(String, unique=True)
+    phone_enc: Mapped[str] = mapped_column(Text)
+    phone_last4: Mapped[str] = mapped_column(String)  # for screens: "•••• 2345"
+    lang: Mapped[str] = mapped_column(String, default="hi-IN")  # the language they last used
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    do_not_contact: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class TicketEvent(Base):
+    """A ticket's history: every status change, new reporter, priority change and message."""
+
+    __tablename__ = "ticket_events"
+    __table_args__ = (Index("ix_ticket_events_ticket_created", "ticket_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tickets.id", ondelete="CASCADE")
+    )
+    kind: Mapped[str] = mapped_column(String)  # TicketEventKind
+    actor_kind: Mapped[str] = mapped_column(String, default="system")  # ActorKind
+    actor_officer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("officers.id", ondelete="SET NULL")
+    )
+    from_status: Mapped[str | None] = mapped_column(String)
+    to_status: Mapped[str | None] = mapped_column(String)
+    note_code: Mapped[str | None] = mapped_column(String)
+    note: Mapped[str | None] = mapped_column(Text)
+    photo_key: Mapped[str | None] = mapped_column(String)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MessageTemplate(Base):
+    """What notify/verify calls (and later SMS/WhatsApp) say, per language and channel.
+    Placeholders: {ticket} (spoken ticket number), {department}."""
+
+    __tablename__ = "message_templates"
+    __table_args__ = (UniqueConstraint("key", "lang", "channel", "version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(String)  # TemplateKey
+    lang: Mapped[str] = mapped_column(String)  # hi-IN, kn-IN, ...
+    channel: Mapped[str] = mapped_column(String, default="voice")  # NotificationChannel
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    body: Mapped[str] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Notification(Base):
+    """One message to one citizen about one ticket, across its attempts."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (Index("ix_notifications_status_scheduled", "status", "scheduled_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tickets.id", ondelete="CASCADE"), index=True
+    )
+    citizen_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("citizens.id", ondelete="CASCADE")
+    )
+    template_key: Mapped[str] = mapped_column(String)
+    lang: Mapped[str] = mapped_column(String)
+    channel: Mapped[str] = mapped_column(String, default="voice")
+    status: Mapped[str] = mapped_column(String, default="pending")  # NotificationStatus
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # e.g. "notify_resolved:<ticket>:<citizen>:2" so a retried workflow never sends twice.
+    dedupe_key: Mapped[str] = mapped_column(String, unique=True)
+    session_id: Mapped[str | None] = mapped_column(String)  # the last outbound call
+    last_error: Mapped[str | None] = mapped_column(Text)
+    scheduled_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
