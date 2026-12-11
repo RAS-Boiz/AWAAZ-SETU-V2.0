@@ -3,7 +3,7 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
-import { categoryColors, categoryLabels } from "./categories";
+import { categoryLabels } from "./categories";
 import { wardLabel, wardStatusLabel, type WardIdentity } from "./ward-label";
 
 export type TicketLocation = {
@@ -22,6 +22,8 @@ export type TicketLocation = {
 };
 
 const priorityRank = { critical: 0, high: 1, normal: 2 } as const;
+/** Sprint plan §10: pins are coloured by priority. */
+export const priorityPinColors = { critical: "#dc2626", high: "#ea580c", normal: "#2563eb" } as const;
 
 /** Pin diameter: 18 px for one report, growing with reports (capped so pins stay readable). */
 export function pinSize(reports: number) {
@@ -139,7 +141,7 @@ export default function TicketMap({
         const details = document.createElement("div");
         details.textContent = [
           ticket.priority && ticket.priority !== "normal" ? ticket.priority.toUpperCase() : null,
-          ticket.category,
+          categoryLabels[ticket.category] ?? ticket.category,
           ticket.status,
           ticket.reporter_count && ticket.reporter_count > 1 ? `${ticket.reporter_count} reports` : null,
           ticket.place_text,
@@ -150,15 +152,13 @@ export default function TicketMap({
         popup.append(entry);
       }
       const first = reports[0];
-      const sameCategory = reports.every((ticket) => ticket.category === first.category);
-      const color = sameCategory ? categoryColors[first.category] ?? categoryColors.other : categoryColors.other;
       const reporters = reports.reduce((sum, ticket) => sum + (ticket.reporter_count ?? 1), 0);
       const urgent = reports.reduce<"critical" | "high" | "normal">(
         (best, ticket) => (priorityRank[ticket.priority ?? "normal"] < priorityRank[best] ? ticket.priority ?? "normal" : best),
         "normal",
       );
       const size = pinSize(reporters);
-      const ring = urgent === "critical" ? "#be123c" : urgent === "high" ? "#d97706" : "#ffffff";
+      const color = priorityPinColors[urgent];
       const label = (reports.length > 1 ? `${reports.length} tickets at this location` : `${first.number} ${first.category}`)
         + (reporters > 1 ? `, ${reporters} reports` : "") + (urgent !== "normal" ? `, ${urgent} priority` : "");
       const marker = L.marker(point, {
@@ -169,8 +169,8 @@ export default function TicketMap({
           className: "rounded-full shadow",
           iconSize: [size, size],
           html: `<span style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;border-radius:50%;`
-            + `background:${color};border:3px solid ${ring};color:#fff;font:600 11px/1 system-ui">`
-            + `${reporters > 1 ? reporters : ""}</span>`,
+            + `background:${color};border:2px solid #fff;color:#fff;font:600 11px/1 system-ui">`
+            + `${reporters}</span>`,
         }),
       });
       marker.bindPopup(popup).addTo(layer);
@@ -193,19 +193,13 @@ export default function TicketMap({
       </p>}
       <div ref={container} className={`z-0 rounded-lg border border-slate-300 ${compact ? "h-72" : "h-[min(60vh,520px)] min-h-72"}`} />
       {!compact && <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-700" aria-label="Map legend">
-        {Object.entries(categoryColors).map(([category, color]) => (
-          <li key={category} className="flex items-center gap-2">
-            <span aria-hidden className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} />
-            {categoryLabels[category] ?? category}
+        {(["critical", "high", "normal"] as const).map((level) => (
+          <li key={level} className="flex items-center gap-2">
+            <span aria-hidden className="h-3 w-3 rounded-full" style={{ backgroundColor: priorityPinColors[level] }} />
+            {level[0].toUpperCase() + level.slice(1)}
           </li>
         ))}
-        <li className="flex items-center gap-2">
-          <span aria-hidden className="h-3 w-3 rounded-full border-[3px] border-rose-700 bg-slate-400" /> Critical
-        </li>
-        <li className="flex items-center gap-2">
-          <span aria-hidden className="h-3 w-3 rounded-full border-[3px] border-amber-600 bg-slate-400" /> High
-        </li>
-        <li className="text-slate-600">Bigger pin, number inside = more people reported it</li>
+        <li className="text-slate-600">Number on the pin = people who reported it; bigger pin = more reports</li>
       </ul>}
     </section>
   );

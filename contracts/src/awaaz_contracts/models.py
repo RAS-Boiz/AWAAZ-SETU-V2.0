@@ -51,6 +51,21 @@ class TelephonyProvider(StrEnum):
     VOBIZ = "vobiz"
 
 
+class CallbackReason(StrEnum):
+    """Why the voice agent handed a call to a person ("our staff will call you in 30 minutes")."""
+
+    NOT_UNDERSTOOD = "not_understood"
+    SILENCE = "silence"
+    CORRECTIONS = "corrections"  # the read-back was still wrong after two corrections
+    SYSTEM_ERROR = "system_error"  # the Core API was slow or down
+    TOO_LONG = "too_long"
+
+
+class CallbackStatus(StrEnum):
+    PENDING = "pending"
+    DONE = "done"
+
+
 class UnderstandRequest(BaseModel):
     text: str = Field(max_length=4000)
     lang: str = "hi-IN"
@@ -101,6 +116,8 @@ class CreateComplaint(BaseModel):
     landmark_id: int | None = None  # None -> no exact place: the ticket needs review
     landmark_text: str | None = Field(default=None, max_length=2000)  # what the caller said
     needs_review: bool = False  # the agent gave up (human fallback) or was unsure
+    # Human fallback: also log a callback for an officer, in the same transaction.
+    callback_reason: CallbackReason | None = None
     # Browser intake: free-text place and/or GPS.
     place_text: str | None = Field(default=None, max_length=2000)
     lat: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
@@ -131,6 +148,36 @@ class ComplaintCreated(BaseModel):
     department: str = ""
     deadline_at: datetime | None = None
     priority: Priority = Priority.NORMAL
+
+
+class CreateCallback(BaseModel):
+    """A callback with no complaint (the caller said nothing usable)."""
+
+    session_id: str = Field(min_length=1, max_length=200)
+    caller_phone: str = ""
+    reason: CallbackReason
+    transcript: str = Field(default="", max_length=20000)
+
+
+class CallbackItem(BaseModel):
+    id: UUID
+    session_id: str
+    caller_phone: str | None
+    reason: CallbackReason
+    transcript: str | None
+    status: CallbackStatus
+    created_at: datetime
+    due_at: datetime  # created_at + 30 minutes: what the caller was promised
+    ticket_id: UUID | None = None
+    ticket_number: str | None = None
+    done_at: datetime | None = None
+    done_by: str | None = None  # officer name
+    note: str | None = None
+
+
+class CallbackUpdate(BaseModel):
+    status: CallbackStatus
+    note: str | None = Field(default=None, max_length=2000)
 
 
 class StreamUrl(BaseModel):

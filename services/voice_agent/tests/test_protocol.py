@@ -13,6 +13,7 @@ import uvicorn
 import websockets
 
 from awaaz_contracts.models import (
+    CallbackReason,
     Category,
     ComplaintCreated,
     CreateComplaint,
@@ -22,7 +23,7 @@ from awaaz_contracts.models import (
 )
 from voice_agent import app as agent
 from voice_agent import fake_vobiz, services
-from voice_agent.dialogue import P
+from voice_agent.dialogue import P, callback_text
 from voice_agent.fake_exotel import fake_call
 
 SONY = LandmarkMatch(
@@ -60,8 +61,12 @@ class Fakes:
         self.spoken: list[str] = []  # every text the agent synthesised
         self.filed: list[CreateComplaint] = []
         self.uploads: list[tuple[str, bytes]] = []
+        self.callbacks: list[tuple[str, CallbackReason]] = []
+        self.sessions: list[dict[str, Any]] = []  # every Redis snapshot
         self.tts_ms = 200  # length of every synthesised clip
         self.tts_down = False
+        self.understand_delay_s = 0.0
+        self.understand_failures = 0  # how many /understand calls fail first
 
 
 @pytest.fixture
@@ -78,6 +83,10 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
         return b"\x01\x00" * (f.tts_ms * 8)
 
     async def understand(text: str, collected: dict[str, object]) -> UnderstandResult:
+        await asyncio.sleep(f.understand_delay_s)
+        if f.understand_failures:
+            f.understand_failures -= 1
+            raise RuntimeError("core_api down")
         return f.understood.pop(0)
 
     async def resolve(text: str) -> list[LandmarkMatch]:
@@ -94,6 +103,14 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
     async def upload_recording(session: str, audio: bytes) -> None:
         f.uploads.append((session, audio))
 
+    async def request_callback(
+        session: str, caller: str, reason: CallbackReason, transcript: str
+    ) -> None:
+        f.callbacks.append((session, reason))
+
+    async def save_session(session: str, state: dict[str, Any]) -> None:
+        f.sessions.append({"session": session, **state})
+
     for name, fn in [
         ("transcribe", transcribe),
         ("speak", speak),
@@ -101,6 +118,8 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
         ("resolve", resolve),
         ("create_complaint", create_complaint),
         ("upload_recording", upload_recording),
+        ("request_callback", request_callback),
+        ("save_session", save_session),
     ]:
         monkeypatch.setattr(services, name, fn)
     monkeypatch.setattr(agent.settings, "no_input_ms", 1500)
@@ -245,10 +264,14 @@ async def test_silence_after_a_question_asks_again(server, fakes):
         await phone.audio(quiet(2000))  # greeting (200 ms) + 1.5 s of nothing
         await until(lambda: len(fakes.spoken) == 2)
         assert fakes.spoken[1] == P.NOT_HEARD + P.ASK_ISSUE
-        await phone.audio(quiet(2000))  # still nothing: give up politely
+        await phone.audio(quiet(2000))  # still nothing: a person will call back
+        await until(lambda: fakes.callbacks != [])
+        await phone.audio(quiet(1500))
         await asyncio.wait_for(phone.closed.wait(), 5)
-    assert fakes.spoken[-1] == P.CALL_AGAIN and fakes.filed == []
+    assert fakes.callbacks == [("quiet", CallbackReason.SILENCE)]
+    assert fakes.spoken[-1] == callback_text(CallbackReason.SILENCE) and fakes.filed == []
     assert fakes.uploads == []  # nothing said, nothing kept
+    assert fakes.sessions[-1]["outcome"] == "callback"
 
 
 async def test_without_bulbul_the_recorded_clips_still_play(server, fakes):
@@ -279,7 +302,7 @@ async def test_nothing_is_filed_without_a_yes(server, fakes):
         await ws.send(json.dumps({"event": "stop"}))
         await asyncio.wait_for(phone.closed.wait(), 5)
     assert fakes.filed == []
-    assert fakes.spoken[3] == P.CORRECTION
+    assert fakes.spoken[3] == P.WHICH_WRONG
 
 
 async def test_fake_clients_still_get_the_greeting(server, fakes):
@@ -326,3 +349,53 @@ def test_parse_start_per_provider():
     assert agent.parse_start(exotel, TelephonyProvider.EXOTEL) == ("s", "c", "+91")
     vobiz = {"event": "start", "start": {"streamId": "s", "callId": "c"}}
     assert agent.parse_start(vobiz, TelephonyProvider.VOBIZ) == ("s", "c", None)
+
+
+async def test_slow_core_api_says_ek_second(server, fakes, monkeypatch):
+    monkeypatch.setattr(agent.settings, "filler_after_ms", 100)
+    fakes.understand_delay_s = 0.4
+    fakes.heard += ["Sony World signal ke paas paani nahi aa raha"]
+    fakes.understood += [U(Category.WATER, "Sony World signal")]
+    fakes.places += [[SONY]]
+    async with websockets.connect(url(server, "slow", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: len(fakes.spoken) == 1)
+        await phone.audio(quiet(300))
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 3)
+    assert fakes.spoken[1] == P.ONE_SECOND
+    assert "Sony World Signal के पास" in fakes.spoken[2]  # then the read-back, as usual
+
+
+async def test_core_api_failing_twice_hands_the_call_to_a_person(server, fakes):
+    fakes.understand_failures = 2
+    fakes.heard += ["Sony World signal ke paas paani nahi aa raha"]
+    async with websockets.connect(url(server, "down", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: len(fakes.spoken) == 1)
+        await phone.audio(quiet(300))
+        await phone.say()
+        await until(lambda: len(fakes.filed) == 1)
+    assert fakes.spoken[1] == P.ONE_SECOND  # once, before the retry
+    body = fakes.filed[0]
+    assert body.needs_review and body.callback_reason == CallbackReason.SYSTEM_ERROR
+    assert body.transcript == "Sony World signal ke paas paani nahi aa raha"
+
+
+async def test_one_failure_is_retried_silently_after_ek_second(server, fakes):
+    fakes.understand_failures = 1
+    fakes.heard += ["Sony World signal ke paas paani nahi aa raha"]
+    fakes.understood += [U(Category.WATER, "Sony World signal")]
+    fakes.places += [[SONY]]
+    async with websockets.connect(url(server, "retry", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: len(fakes.spoken) == 1)
+        await phone.audio(quiet(300))
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 3)
+    assert fakes.spoken[1] == P.ONE_SECOND and "Sony World Signal" in fakes.spoken[2]
+    assert fakes.sessions[-1]["stage"] == "confirm"  # saved after the turn
+    assert fakes.sessions[-1]["draft"]["category"] == "water"

@@ -13,12 +13,19 @@ class Settings(BaseSettings):
     tts_timeout_s: float = 5.0
 
     # Turn-taking, in milliseconds of call audio.
-    utterance_silence_ms: int = 900  # quiet that ends an utterance
+    utterance_silence_ms: int = 650  # quiet that ends an utterance (plan: 0.5-0.7 s)
     speech_start_ms: int = 200  # loud audio that starts one (and interrupts the agent)
     max_utterance_ms: int = 15_000
     no_input_ms: int = 7_000  # silence after a question before asking again
     max_call_ms: int = 600_000  # a call longer than 10 minutes is wound up
     recording_max_bytes: int = 28 * 1024 * 1024  # under the Core API's 30 MB limit
+
+    # "Ek second": said when /understand or /geo/resolve hasn't answered after this long.
+    filler_after_ms: int = 1000
+
+    # Redis `session:{id}`: the call so far, saved after every turn. Empty = don't save.
+    redis_url: str = ""
+    session_ttl_s: int = 3600
 
     log_level: str = "INFO"
 

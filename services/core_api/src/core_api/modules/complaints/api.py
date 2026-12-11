@@ -40,6 +40,7 @@ from core_api.db.models import (
 from core_api.db.session import get_session
 from core_api.embeddings import embedder
 from core_api.modules.auth.deps import Reporter, current_reporter
+from core_api.modules.callbacks.api import new_callback
 from core_api.modules.geo.service import CachedLandmark, index
 from core_api.modules.routing.rules import route_for
 from core_api.settings import settings
@@ -229,6 +230,16 @@ async def create_complaint(
             db.add(complaint)
             await db.flush()
             db.add(TicketReporter(ticket_id=ticket.id, complaint_id=complaint.id))
+            if body.callback_reason is not None and reporter.kind == "service":
+                db.add(
+                    new_callback(
+                        body.session_id,
+                        caller_phone if caller_phone not in ("", "unknown") else None,
+                        body.callback_reason,
+                        body.transcript,
+                        ticket.id,
+                    )
+                )
 
             number = f"AS-{ticket.number}"
             if is_duplicate:
