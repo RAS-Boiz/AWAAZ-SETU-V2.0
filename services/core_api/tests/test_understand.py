@@ -186,3 +186,15 @@ async def test_phone_number_never_sent_to_llm(client, sarvam):
     sarvam["set"](handler)
     await _understand(client, "gaddha hai", {"caller_phone": "+919876543210"})
     assert seen and b"9876543210" not in seen[0]
+
+
+async def test_urgent_injury_keeps_the_problem_and_specific_layout(client):
+    result = await _understand(
+        client,
+        "There is a pothole near Green Glen Layout, Bellandur; five people injured, blood gushing.",
+    )
+
+    assert result["emergency"] is True
+    assert result["injury"] is True
+    assert result["category"] == "pothole"
+    assert result["landmark_text"] == "Green Glen Layout"
