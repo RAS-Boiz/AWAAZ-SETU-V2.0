@@ -5,8 +5,9 @@
 - One open callback per number; none within MISSED_CALL_COOLDOWN_MINUTES of one they
   answered; at most MISSED_CALL_DAILY_LIMIT missed calls taken from a number a day.
 - The notifier calls back between MISSED_CALL_START_HOUR and MISSED_CALL_END_HOUR (India
-  time), MISSED_CALL_MAX_ATTEMPTS times, MISSED_CALL_RETRY_MINUTES apart. A call nobody
-  answers within MISSED_CALL_ANSWER_TIMEOUT_S counts as a failed attempt.
+  time; the default 0-24 is round the clock), MISSED_CALL_MAX_ATTEMPTS times,
+  MISSED_CALL_RETRY_MINUTES apart. A call nobody answers within MISSED_CALL_ANSWER_TIMEOUT_S
+  counts as a failed attempt.
 - When they answer, the usual complaint conversation runs (the answer URL carries ?missed=).
 """
 

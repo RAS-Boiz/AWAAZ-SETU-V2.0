@@ -78,8 +78,10 @@ class Settings(BaseSettings):
     # the ringing gave a missed call and is called back; one who stays on talks to the agent.
     # 0 = off (a separate missed-call number can still use /telephony/vobiz/missed).
     missed_call_ring_s: int = 0
-    missed_call_start_hour: int = 7
-    missed_call_end_hour: int = 22
+    # Callback window, India time. 0-24 = round the clock (they rang us seconds ago, so a
+    # late-night call back is expected). Narrow it, e.g. 7 and 22, to hold night callbacks.
+    missed_call_start_hour: int = 0
+    missed_call_end_hour: int = 24
     missed_call_max_attempts: int = 2
     missed_call_retry_minutes: int = 5
     missed_call_answer_timeout_s: int = 120

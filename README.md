@@ -186,8 +186,9 @@ point a Vobiz number's application answer URL at `https://<api host>/telephony/v
 (POST). That endpoint always answers `<Hangup reason="busy"/>`, which Vobiz documents as
 rejecting the call without billing it, and queues a callback. The
 [notifier](#ticket-lifecycle-and-verify-calls) places it from
-`VOBIZ_FROM_NUMBER` between 07:00 and 22:00 India time (a late-night missed call is returned at
-07:00), tries twice, 5 minutes apart, and gives up after that. Ringing again while a callback is
+`VOBIZ_FROM_NUMBER` at any hour (set `MISSED_CALL_START_HOUR`/`MISSED_CALL_END_HOUR`, e.g. 7
+and 22, to hold night missed calls until morning), tries twice, 5 minutes apart, and gives up
+after that. Ringing again while a callback is
 queued adds nothing; a number that answered a callback in the last 10 minutes, or that gave 5
 missed calls in a day, is not called again; do-not-contact citizens are never called. All of
 this is set by `MISSED_CALL_*` in `.env`. Phone numbers are stored encrypted, like the citizens'
