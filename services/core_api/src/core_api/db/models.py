@@ -58,6 +58,28 @@ class CallSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class MissedCall(Base):
+    """A missed call to our missed-call number: we call the citizen back (with retries)."""
+
+    __tablename__ = "missed_calls"
+    __table_args__ = (Index("ix_missed_calls_status_scheduled", "status", "scheduled_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    phone_hash: Mapped[str] = mapped_column(String, index=True)
+    phone_enc: Mapped[str] = mapped_column(Text)
+    phone_last4: Mapped[str] = mapped_column(String)
+    call_uuid: Mapped[str | None] = mapped_column(String)  # the provider's ID of the missed call
+    status: Mapped[str] = mapped_column(String, default="pending")  # NotificationStatus
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    session_id: Mapped[str | None] = mapped_column(String)  # the call they answered
+    last_error: Mapped[str | None] = mapped_column(Text)
+    scheduled_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Ticket(Base):
     __tablename__ = "tickets"
     # Fetch server-generated values (number, created_at) with RETURNING on flush, so async
