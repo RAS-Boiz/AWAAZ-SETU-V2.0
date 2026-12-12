@@ -26,6 +26,29 @@ def supported(lang: str | None) -> str | None:
     return next((code for code in LANGUAGES if code.startswith(base + "-")), None)
 
 
+# Unicode block of each Indian language's script.
+_SCRIPTS = {
+    HINDI: ("ऀ", "ॿ"),
+    KANNADA: ("ಀ", "೿"),
+    TAMIL: ("஀", "௿"),
+    TELUGU: ("ఀ", "౿"),
+}
+
+
+def in_script(text: str, lang: str) -> bool:
+    """Written in `lang`'s script? Guards AI-worded lines that drift into another language
+    (asked for Kannada, a model once answered in Hindi). Place names in English letters are
+    fine inside a Kannada sentence, so for Indian languages only non-Latin letters count."""
+    letters = [c for c in text if c.isalpha()]
+    latin = [c for c in letters if c.isascii()]
+    if lang == ENGLISH:
+        return bool(letters) and len(latin) >= 0.9 * len(letters)
+    low, high = _SCRIPTS.get(lang, _SCRIPTS[HINDI])
+    native = [c for c in letters if not c.isascii()]
+    ours = sum(low <= c <= high for c in native)
+    return ours > 0 and ours >= 0.9 * len(native)
+
+
 def text_language(lang: str) -> str:
     """The language of what speech-to-text returns for a caller speaking `lang`."""
     return lang if lang in TRANSCRIBED_AS_SPOKEN else ENGLISH

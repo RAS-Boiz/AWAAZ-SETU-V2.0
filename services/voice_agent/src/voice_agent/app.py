@@ -48,7 +48,7 @@ from voice_agent.dialogue import (
     Submit,
     callback_text,
 )
-from voice_agent.lang import HINDI, LANGUAGE_MENU, PROMPTS
+from voice_agent.lang import HINDI, LANGUAGE_MENU, PROMPTS, in_script
 from voice_agent.settings import settings
 from voice_agent.verify import VerifyDialogue
 
@@ -222,6 +222,7 @@ class Call:
     recording: bytearray = field(default_factory=bytearray)
     heard_speech: bool = False
     timed_out: bool = False
+    last_heard: str = ""  # what the caller said this turn: the AI words its reply to it
 
     @property
     def playing(self) -> bool:
@@ -245,12 +246,44 @@ class Call:
             log.info("barge-in: session=%s by=%s stage=%s", self.session, why, self.dialogue.stage)
 
 
+MAX_AI_LINE = 400  # characters: a longer AI line is a ramble; the script's line is said
+
+
+async def wording(call: Call, action: Say, lang: str) -> tuple[str, bool]:
+    """(what to say, worded by the AI?). The AI words the line from what the caller just said;
+    when it is off, slow, fails, rambles or drifts into another language, the script's line."""
+    ai = action.ai
+    if ai is None or not settings.ai_replies:
+        return action.text, False
+    try:
+        line = await services.reply(
+            ai.purpose, ai.question, lang, call.last_heard, call.dialogue.known()
+        )
+    except Exception as exc:
+        log.warning("ai reply failed: session=%s prompt=%s error=%s", call.session, action.key, exc)
+        return action.text, False
+    asks = "?" in line or "？" in line
+    if (
+        not line
+        or len(line) > MAX_AI_LINE
+        or not in_script(line, lang)
+        or (ai.purpose == "confirm" and asks)  # the read-back states; "press 1" asks
+    ):
+        log.warning(
+            "ai reply refused: session=%s prompt=%s text=%r", call.session, action.key, line[:200]
+        )
+        return action.text, False
+    tail = ai.tail
+    return (line + " " + tail if tail else line), True
+
+
 async def say(call: Call, action: Say) -> float:
     """Plays a prompt (Bulbul, else the recorded clip). Returns the synthesis time in ms."""
     t0 = time.perf_counter()
     lang = action.lang or call.dialogue.lang
+    text, by_ai = await wording(call, action, lang)
     try:
-        audio = await services.speak(action.text, lang)
+        audio = await services.speak(text, lang)
     except Exception as exc:
         audio = FALLBACK_CLIPS.get(action.key, b"") if lang == HINDI else b""
         log.warning(
@@ -263,7 +296,7 @@ async def say(call: Call, action: Say) -> float:
     tts_ms = (time.perf_counter() - t0) * 1000
     if audio:
         await call.play(audio)
-    log.info("say: session=%s prompt=%s text=%r", call.session, action.key, action.text[:200])
+    log.info("say: session=%s prompt=%s ai=%s text=%r", call.session, action.key, by_ai, text[:200])
     return tts_ms
 
 
@@ -388,6 +421,7 @@ async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -
     if not text:
         log.info("nothing recognised: session=%s audio_ms=%.0f", call.session, duration_ms(audio))
         return []
+    call.last_heard = text
     understood: UnderstandResult | None = None
     if d.needs_understanding():
         t = time.perf_counter()
@@ -409,15 +443,39 @@ async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -
         except CoreUnavailable:
             pass  # the caller's words are kept; an officer places it
         timing["geo_ms"] = (time.perf_counter() - t) * 1000
+    place_ok = await check_place(call, text, understood, matches)
     log.info(
-        "heard: session=%s stage=%s text=%r understood=%s places=%s",
+        "heard: session=%s stage=%s text=%r understood=%s places=%s place_ok=%s",
         call.session,
         d.stage,
         text[:300],
         understood.model_dump_json() if understood else None,
         [m.name for m in matches],
+        place_ok,
     )
-    return d.on_utterance(text, understood, matches)
+    return d.on_utterance(text, understood, matches, place_ok)
+
+
+async def check_place(
+    call: Call, text: str, understood: UnderstandResult | None, matches: list[LandmarkMatch]
+) -> bool:
+    """Asked "where is it?", the caller said something that is neither a known place nor has
+    place words in it: the AI says whether it is a place at all ("my name is Ravi" is not).
+    When it can't tell, the answer is taken as the place, as before."""
+    d = call.dialogue
+    if (
+        not settings.ai_replies
+        or d.stage != Stage.LOCATION
+        or understood is None
+        or understood.landmark_text
+        or matches
+    ):
+        return True
+    try:
+        return await services.is_place(text)
+    except Exception as exc:
+        log.warning("place check failed: session=%s error=%s", call.session, exc)
+        return True
 
 
 async def save_session(call: Call) -> None:
@@ -445,6 +503,7 @@ async def brain(call: Call) -> None:
     while True:
         event = await call.events.get()
         call.listen_from_ms = None
+        call.last_heard = ""
         stage = call.dialogue.stage
         timing: dict[str, float] = {}
         if isinstance(event, Utterance):

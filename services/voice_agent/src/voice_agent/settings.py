@@ -12,6 +12,11 @@ class Settings(BaseSettings):
     speech_team_token: str = ""  # sent as a Bearer token when speech_ai requires one
     stt_timeout_s: float = 10.0
     tts_timeout_s: float = 5.0
+    # AI_REPLIES: the questions, "didn't catch that" and the read-back are worded by the AI
+    # from what the caller just said (speech_ai /phone/reply), and an answer to "where is it?"
+    # that isn't a place is asked again. Slow or failed: the fixed line is said instead.
+    ai_replies: bool = True
+    ai_timeout_s: float = 2.5
 
     # Turn-taking, in milliseconds of call audio.
     utterance_silence_ms: int = 650  # quiet that ends an utterance (plan: 0.5-0.7 s)

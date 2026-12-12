@@ -204,6 +204,160 @@ async def dialogue(request: DialogueRequest) -> DialogueResult:
         ) from exc
 
 
+# ---------------------------------------------------------------- the phone agent's wording
+# The voice agent's script decides what happens on a call (what to ask, when to file); these
+# two endpoints only make it sound natural: /phone/reply words the next line from what the
+# caller just said, /phone/is-place says whether an answer to "where is it?" is a place at all.
+PHONE_LANGUAGES = {
+    "hi-IN": "Hindi (Devanagari script)",
+    "en-IN": "simple Indian English",
+    "kn-IN": "Kannada (Kannada script)",
+    "ta-IN": "Tamil (Tamil script)",
+    "te-IN": "Telugu (Telugu script)",
+}
+PhonePurpose = Literal[
+    "ask_issue", "ask_location", "ask_injury", "not_understood", "confirm", "fix_issue",
+    "fix_location",
+]  # fmt: skip
+PHONE_GUIDANCE: dict[str, str] = {
+    "ask_issue": "Ask what civic problem they want to report.",
+    "ask_location": (
+        "Ask where exactly the problem is: a well-known place nearby (a signal, temple, bus "
+        "stop, school, main road) and the area."
+    ),
+    "ask_injury": (
+        "Ask whether anyone got hurt because of this problem. Tell them they can say yes or "
+        "no, or press 1 for yes and 2 for no."
+    ),
+    "not_understood": (
+        "The caller's last words did not answer the question in `question`. Say in a few kind "
+        "words what you still need and why, then ask again more clearly, with a short example "
+        "answer. If they said they don't know, reassure them and ask for the road or area "
+        "instead. If they gave their name, thank them by name and ask again."
+    ),
+    "confirm": (
+        "Say back the complaint in one short sentence, using only `known`: the problem and the "
+        "place, and that someone was hurt or nobody was hurt only when `injured` is true or "
+        "false (when it is null, say nothing about injuries). Begin with the call language's "
+        "own words for 'you are reporting'. Write only that one statement, ending with a full "
+        "stop. Do not ask anything, and do not mention confirming, keys, or yes and no."
+    ),
+    "fix_issue": "The caller said the problem was wrong. Ask them to tell the problem again.",
+    "fix_location": "The caller said the place was wrong. Ask them where it is again.",
+}
+
+
+class PhoneReplyRequest(BaseModel):
+    language: str = "hi-IN"
+    purpose: PhonePurpose
+    question: str = Field(default="", max_length=1000)  # the script's own line, for meaning
+    caller_said: str = Field(default="", max_length=1000)
+    known: dict[str, str | bool | None] = Field(default_factory=dict)
+
+
+class PhoneReply(BaseModel):
+    reply: str
+
+
+class IsPlaceRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class IsPlace(BaseModel):
+    is_place: bool
+
+
+async def _sarvam_json(system: str, user: str, schema: dict[str, object], max_tokens: int) -> str:
+    """One strict-JSON chat completion; the caller validates the content."""
+    payload = {
+        "model": settings.sarvam_chat_model,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "temperature": 0.2,
+        "max_tokens": max_tokens,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "awaaz_phone", "strict": True, "schema": schema},
+        },
+    }
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(4.0, connect=2.0), transport=sarvam_transport
+    ) as client:
+        response = await client.post(
+            f"{SARVAM_API}/v2/chat/completions",
+            headers={"api-subscription-key": settings.sarvam_api_key},
+            json=payload,
+        )
+        response.raise_for_status()
+        content = response.json()["choices"][0]["message"]["content"]
+        if not content:
+            raise ValueError("Sarvam returned an empty completion")
+        return str(content)
+
+
+@app.post("/phone/reply", response_model=PhoneReply, dependencies=[Depends(require_team_token)])
+async def phone_reply(request: PhoneReplyRequest) -> PhoneReply:
+    """The agent's next line on a phone call, worded naturally. 502: use the script's line."""
+    if not settings.sarvam_api_key:
+        raise HTTPException(status_code=503, detail="SARVAM_API_KEY is not set")
+    language = PHONE_LANGUAGES.get(request.language, PHONE_LANGUAGES["hi-IN"])
+    system = (
+        "You are the voice of Awaaz Setu, a phone line where citizens of Bengaluru report civic "
+        "problems. Your words are read aloud by text-to-speech on a phone call. "
+        f"Write ONLY in {language}. Sound like a warm, polite person, not a machine: 1 or 2 "
+        "short sentences, at most 30 words, plain spoken words, no lists, symbols or emoji. "
+        "When the caller just said something, react to it briefly and naturally (do not repeat "
+        "it word for word, and add no details they did not give). "
+        "`caller_said` may be an English translation of what they said; "
+        "`known` holds the facts so far (in English). "
+        "Never say the complaint is registered, filed or recorded; never give a ticket number, "
+        "deadline or promise; never invent facts; ask only one question. "
+        "Your task now: " + PHONE_GUIDANCE[request.purpose] + " "
+        "`question` is the fixed line you are replacing: keep its meaning. "
+        'Return only JSON: {"reply": "..."}.'
+    )
+    schema = {
+        "type": "object",
+        "properties": {"reply": {"type": "string"}},
+        "required": ["reply"],
+        "additionalProperties": False,
+    }
+    user = json.dumps(request.model_dump(exclude={"language"}), ensure_ascii=False)
+    try:
+        content = await _sarvam_json(system, user, schema, max_tokens=220)
+        reply = PhoneReply.model_validate_json(content)
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        log.warning("phone reply failed: %s", exc)
+        raise HTTPException(status_code=502, detail="AI reply unavailable") from exc
+    return PhoneReply(reply=" ".join(reply.reply.split()))
+
+
+@app.post("/phone/is-place", response_model=IsPlace, dependencies=[Depends(require_team_token)])
+async def phone_is_place(request: IsPlaceRequest) -> IsPlace:
+    """Does an answer to "where is the problem?" name or describe a place? 502: don't know."""
+    if not settings.sarvam_api_key:
+        raise HTTPException(status_code=503, detail="SARVAM_API_KEY is not set")
+    system = (
+        "A caller to a civic complaint line in Bengaluru was asked where the problem is. "
+        "Decide whether their answer names or describes a place: a landmark, road, street, "
+        "cross or main, area, layout, block, building, shop, school, temple, signal, bus stop, "
+        "or 'near my house in X'. Answer false for a person's name, a greeting, 'I don't know', "
+        "a question, a description of the problem without any place, or unrelated talk. "
+        'Return only JSON: {"is_place": true|false}.'
+    )
+    schema = {
+        "type": "object",
+        "properties": {"is_place": {"type": "boolean"}},
+        "required": ["is_place"],
+        "additionalProperties": False,
+    }
+    try:
+        content = await _sarvam_json(system, request.text, schema, max_tokens=30)
+        return IsPlace.model_validate_json(content)
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        log.warning("phone is-place failed: %s", exc)
+        raise HTTPException(status_code=502, detail="AI check unavailable") from exc
+
+
 @app.post("/speak", dependencies=[Depends(require_team_token)])
 async def speak(request: SpeakRequest) -> Response:
     """Return Sarvam Bulbul audio when configured; otherwise report key-not-set."""
