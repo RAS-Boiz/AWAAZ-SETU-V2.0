@@ -7,6 +7,7 @@ tests and stays right even if the event loop is briefly busy.
 import io
 import struct
 import wave
+from array import array
 from dataclasses import dataclass, field
 
 BYTES_PER_MS = 16  # 8000 samples/s x 2 bytes
@@ -32,6 +33,37 @@ def to_wav(audio: bytes, rate: int = 8000) -> bytes:
 
 def duration_ms(audio: bytes | bytearray) -> float:
     return len(audio) / BYTES_PER_MS
+
+
+def at_ms(ms: float) -> int:
+    """Byte offset of a stream time, on a whole sample."""
+    offset = int(ms * BYTES_PER_MS)
+    return offset - offset % 2
+
+
+def place(track: bytearray, offset: int, audio: bytes, limit: int) -> None:
+    """Writes `audio` into `track` at `offset` (silence fills any gap), up to `limit` bytes."""
+    end = min(offset + len(audio), limit)
+    if end <= offset:
+        return
+    if len(track) < end:
+        track.extend(b"\x00" * (end - len(track)))
+    track[offset:end] = audio[: end - offset]
+
+
+def mix(caller: bytes, agent: bytes) -> bytes:
+    """Both sides of the call in one mono track, so a recording can be followed like a
+    conversation. Samples add up; the rare overlap that overflows is clipped."""
+    a, b = array("h"), array("h")
+    a.frombytes(caller[: len(caller) - len(caller) % 2])
+    b.frombytes(agent[: len(agent) - len(agent) % 2])
+    if len(a) < len(b):
+        a, b = b, a
+    out = array("h", a)
+    for i, s in enumerate(b):
+        if s:
+            out[i] = max(-32768, min(32767, out[i] + s))
+    return out.tobytes()
 
 
 @dataclass
