@@ -29,8 +29,11 @@ def soon() -> datetime:
     return datetime.now(UTC) + timedelta(seconds=2)
 
 
-async def _report(client: AsyncClient, session_id: str, phone: str, landmark: int) -> str:
+async def _report(
+    client: AsyncClient, session_id: str, phone: str, landmark: int, lang: str = "hi-IN"
+) -> str:
     body = {
+        "lang": lang,
         "session_id": session_id,
         "caller_phone": phone,
         "category": "pothole",
@@ -44,10 +47,10 @@ async def _report(client: AsyncClient, session_id: str, phone: str, landmark: in
     return str(r.json()["ticket_id"])
 
 
-async def _resolved_ticket(client: AsyncClient, phones: list[str]) -> str:
+async def _resolved_ticket(client: AsyncClient, phones: list[str], lang: str = "hi-IN") -> str:
     landmarks = (await client.get("/landmarks")).json()
     sony = next(x["id"] for x in landmarks if x["name"] == "Sony World Signal")
-    tickets = {await _report(client, f"vc-{i}", p, sony) for i, p in enumerate(phones)}
+    tickets = {await _report(client, f"vc-{i}", p, sony, lang) for i, p in enumerate(phones)}
     [ticket] = tickets  # the reports grouped into one ticket
     await client.patch(
         f"/tickets/{ticket}/status", json={"status": "in_progress", "note_code": "work_started"}
@@ -206,3 +209,25 @@ async def test_vobiz_refusing_the_call_counts_as_an_attempt(
     async with sessionmaker() as s:
         assert await run_once(s, now=soon()) == 0
     assert await count("notifications", "status = 'pending' AND attempts = 1") == 1
+
+
+@pytest.mark.parametrize(
+    ("lang", "expect", "words"),
+    [
+        ("ta-IN", "ta-IN", "அழுத்தவும்"),
+        ("te-IN", "te-IN", "నొక్కండి"),
+        ("en-IN", "en-IN", "press 1"),
+        ("kn-IN", "kn-IN", "ಒತ್ತಿ"),
+        ("mr-IN", "hi-IN", "1 दबाइए"),  # a language the agent doesn't speak: Hindi
+    ],
+)
+async def test_the_call_is_in_the_language_the_citizen_reported_in(
+    client, officer, sessionmaker, lang, expect, words
+):
+    await _resolved_ticket(client, ["+919845012345"], lang)
+    async with sessionmaker() as s:
+        assert await run_once(s, now=soon()) == 1
+    [call] = outbound.FAKE_CALLS
+    _, ctx = await _answer(client, call)
+    assert ctx["lang"] == expect and words in ctx["question"]
+    assert "{ticket}" in ctx["intro"] and "{department}" in ctx["intro"]

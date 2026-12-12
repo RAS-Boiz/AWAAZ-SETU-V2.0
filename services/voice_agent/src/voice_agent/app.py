@@ -44,9 +44,11 @@ from voice_agent.dialogue import (
     P,
     RequestCallback,
     Say,
+    Stage,
     Submit,
     callback_text,
 )
+from voice_agent.lang import HINDI, LANGUAGE_MENU, PROMPTS
 from voice_agent.settings import settings
 from voice_agent.verify import VerifyDialogue
 
@@ -63,8 +65,8 @@ GREETING = WELCOME + TONE
 CONFIRM_PROMPT = (ASSETS / "confirm.raw").read_bytes()  # "press 1 to register, 2 to cancel"
 FILED_PROMPT = (ASSETS / "filed.raw").read_bytes()
 CANCELLED_PROMPT = (ASSETS / "cancelled.raw").read_bytes()
-# Prompt key -> recorded clip. A question without a clip is skipped when Bulbul is down: the
-# silence rules then ask again, and the fallback offer ("press 1") has a clip.
+# Prompt key -> recorded clip (Hindi only). A question without a clip is skipped when Bulbul
+# is down: the silence rules then ask again, and the fallback offer ("press 1") has a clip.
 FALLBACK_CLIPS = {
     "greeting": GREETING,
     "confirm": CONFIRM_PROMPT,
@@ -74,24 +76,31 @@ FALLBACK_CLIPS = {
     "cancelled": CANCELLED_PROMPT,
 }
 # Prompts that never change: synthesised once at startup, so the first caller doesn't wait.
-STATIC_PROMPTS = [
-    P.GREETING,
-    P.ASK_ISSUE,
-    P.ASK_LOCATION,
-    P.ASK_INJURY,
-    P.NOT_HEARD + P.ASK_ISSUE,
-    P.NOT_HEARD + P.ASK_LOCATION,
-    P.NOT_UNDERSTOOD + P.ASK_ISSUE,
-    P.NOT_UNDERSTOOD + P.ASK_LOCATION,
-    P.NOT_UNDERSTOOD + P.CATEGORY_MENU,
-    P.NOT_HEARD + P.CATEGORY_MENU,
-    P.ONE_SECOND,
-    P.EMERGENCY,
-    P.WHICH_WRONG,
-    P.FIX_ISSUE,
-    P.FIX_LOCATION,
-    P.CANCELLED,
-    *(callback_text(reason) for reason in CALLBACK_INTRO),
+STATIC_PROMPTS: list[tuple[str, str]] = [
+    *((text, lang) for lang, text in LANGUAGE_MENU),
+    *((p.GREETING, lang) for lang, p in PROMPTS.items() if lang != HINDI),
+    *((p.ONE_SECOND, lang) for lang, p in PROMPTS.items() if lang != HINDI),
+] + [
+    (text, HINDI)
+    for text in [
+        P.GREETING,
+        P.ASK_ISSUE,
+        P.ASK_LOCATION,
+        P.ASK_INJURY,
+        P.NOT_HEARD + P.ASK_ISSUE,
+        P.NOT_HEARD + P.ASK_LOCATION,
+        P.NOT_UNDERSTOOD + P.ASK_ISSUE,
+        P.NOT_UNDERSTOOD + P.ASK_LOCATION,
+        P.NOT_UNDERSTOOD + P.CATEGORY_MENU,
+        P.NOT_HEARD + P.CATEGORY_MENU,
+        P.ONE_SECOND,
+        P.EMERGENCY,
+        P.WHICH_WRONG,
+        P.FIX_ISSUE,
+        P.FIX_LOCATION,
+        P.CANCELLED,
+        *(callback_text(reason) for reason in CALLBACK_INTRO),
+    ]
 ]
 # 8 kHz x 16-bit mono = 16 000 bytes/s. 3200 bytes = 200 ms. Exotel requires every chunk
 # we send to be a multiple of 320 bytes and at least 3.2 KB, otherwise audio can gap.
@@ -101,9 +110,9 @@ VOBIZ_CHUNK = 960
 
 
 async def _warm_prompts() -> None:
-    for text in STATIC_PROMPTS:
+    for text, lang in STATIC_PROMPTS:
         try:
-            await services.speak(text)
+            await services.speak(text, lang)
         except Exception as exc:
             log.warning("prompt warm-up stopped (speech_ai not ready?): %s", exc)
             return
@@ -239,10 +248,11 @@ class Call:
 async def say(call: Call, action: Say) -> float:
     """Plays a prompt (Bulbul, else the recorded clip). Returns the synthesis time in ms."""
     t0 = time.perf_counter()
+    lang = action.lang or call.dialogue.lang
     try:
-        audio = await services.speak(action.text)
+        audio = await services.speak(action.text, lang)
     except Exception as exc:
-        audio = FALLBACK_CLIPS.get(action.key, b"")
+        audio = FALLBACK_CLIPS.get(action.key, b"") if lang == HINDI else b""
         log.warning(
             "speech synthesis failed: session=%s prompt=%s fallback=%s error=%s",
             call.session,
@@ -331,7 +341,7 @@ async def say_filler(call: Call, timing: dict[str, float]) -> None:
     if timing.get("filler"):
         return
     timing["filler"] = 1
-    await say(call, Say("one_second", P.ONE_SECOND))
+    await say(call, Say("one_second", call.dialogue.p.ONE_SECOND))
     if "first_audio_ms" not in timing and "ended_at" in timing:
         timing["first_audio_ms"] = (time.perf_counter() - timing["ended_at"]) * 1000
 
@@ -360,8 +370,17 @@ async def ask_core[T](
 async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -> list[Action]:
     d = call.dialogue
     t = time.perf_counter()
+    if d.stage == Stage.LANGUAGE:  # the caller answered the language menu by voice
+        try:
+            text, heard_lang = await services.detect_language(audio)
+        except Exception as exc:
+            log.warning("speech-to-text failed: session=%s error=%s", call.session, exc)
+            text, heard_lang = "", ""
+        timing["stt_ms"] = (time.perf_counter() - t) * 1000
+        log.info("language: session=%s text=%r heard=%s", call.session, text[:100], heard_lang)
+        return d.on_language(text, heard_lang)
     try:
-        text = await services.transcribe(audio)
+        text = await services.transcribe(audio, d.lang)
     except Exception as exc:
         log.warning("speech-to-text failed: session=%s error=%s", call.session, exc)
         text = ""
@@ -375,7 +394,7 @@ async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -
         collected = d.collected()
         try:
             understood = await ask_core(
-                call, timing, "/understand", lambda: services.understand(text, collected)
+                call, timing, "/understand", lambda: services.understand(text, collected, d.lang)
             )
         except CoreUnavailable:
             log.warning("handing over: session=%s /understand unavailable", call.session)
@@ -498,6 +517,8 @@ async def media_stream(
     call = Call(ws=ws, session=session, provider=prov)
     if mode == CallMode.VERIFY.value:
         call.dialogue = VerifyDialogue()
+    else:
+        call.dialogue = Dialogue(choose_language=settings.language_menu)
     thinker: asyncio.Task[None] | None = None
     call_sid: str | None = None
     try:
@@ -556,8 +577,9 @@ async def media_stream(
             await ws.close()
         d = call.dialogue
         log.info(
-            "call ended: session=%s outcome=%s stage=%s turns=%d audio_s=%.0f",
+            "call ended: session=%s lang=%s outcome=%s stage=%s turns=%d audio_s=%.0f",
             session,
+            d.lang,
             d.outcome,
             d.stage,
             d.turns,

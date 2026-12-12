@@ -113,10 +113,14 @@ the dialogue, and the browser's own voice for speech.
 
 ### By phone
 
-Callers hear a spoken welcome and a tone. After each recognised utterance they hear
-"press 1 to register, press 2 to cancel", then "registered" or "cancelled". Calls are
-transcribed in one fixed language, `SPEECH_LANGUAGE` in `.env.local` (default `hi`). The
-category is a keyword match in `voice_agent/intake.py`.
+Callers first choose a language: Kannada 1, Hindi 2, English 3, Tamil 4, Telugu 5. They can
+also say it, and with no choice the call carries on in Hindi. The agent then asks for the
+problem and the place, reads the complaint back, and files it on a "1" or a spoken yes.
+Hindi and English speech is transcribed as spoken. Kannada, Tamil and Telugu speech is
+transcribed straight to English (Sarvam Saaras `translate` mode), so the understanding step
+and the landmark list work the same for every language. Every line the agent says is in
+`voice_agent/lang.py`. "Is it fixed?" calls use the language the citizen reported in. Set
+`LANGUAGE_MENU=false` to skip the menu and answer in Hindi.
 
 Try the protocol without a telephony account:
 

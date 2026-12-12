@@ -27,6 +27,7 @@ from awaaz_contracts.models import (
     VerifyResponse,
 )
 from voice_agent.audio import to_wav
+from voice_agent.lang import HINDI, TRANSCRIBED_AS_SPOKEN, text_language
 from voice_agent.settings import settings
 
 log = logging.getLogger("voice_agent")
@@ -60,26 +61,44 @@ def _speech(timeout: float) -> httpx.AsyncClient:
     )
 
 
-async def transcribe(audio: bytes) -> str:
-    """Sarvam speech-to-text through speech_ai (which falls back to Whisper by itself)."""
+async def _stt(audio: bytes, data: dict[str, str]) -> tuple[str, str]:
     async with _speech(settings.stt_timeout_s) as c:
         r = await c.post(
             "/transcribe",
             files={"audio": ("utterance.wav", to_wav(audio), "audio/wav")},
-            data={"language": settings.speech_language, "context": "bengaluru_location"},
+            data={"context": "bengaluru_location", **data},
         )
         r.raise_for_status()
-        return str(r.json().get("text", "")).strip()
+        body = r.json()
+        return str(body.get("text", "")).strip(), str(body.get("language", ""))
 
 
-async def speak(text: str) -> bytes:
+async def transcribe(audio: bytes, lang: str = HINDI) -> str:
+    """Sarvam speech-to-text through speech_ai (which falls back to Whisper by itself).
+
+    Hindi and English come back as spoken. Kannada, Tamil and Telugu come back in English
+    (translate mode), so /understand and the landmark list work the same for every caller.
+    """
+    data = {"language": lang}
+    if lang not in TRANSCRIBED_AS_SPOKEN:
+        data["mode"] = "translate"
+    text, _ = await _stt(audio, data)
+    return text
+
+
+async def detect_language(audio: bytes) -> tuple[str, str]:
+    """(what was said, the language heard) for the language menu."""
+    return await _stt(audio, {"language": "unknown", "mode": "transcribe"})
+
+
+async def speak(text: str, lang: str = HINDI) -> bytes:
     """Bulbul text-to-speech as 8 kHz 16-bit mono PCM, ready to stream. Cached by text."""
-    key = (settings.speech_language, text)
+    key = (lang, text)
     if (hit := _TTS_CACHE.get(key)) is not None:
         _TTS_CACHE.move_to_end(key)
         return hit
     async with _speech(settings.tts_timeout_s) as c:
-        r = await c.post("/speak/pcm", json={"text": text, "language": settings.speech_language})
+        r = await c.post("/speak/pcm", json={"text": text, "language": lang})
         r.raise_for_status()
         pcm = r.content[: len(r.content) - len(r.content) % 2]
     if not pcm:
@@ -90,11 +109,14 @@ async def speak(text: str) -> bytes:
     return pcm
 
 
-async def understand(text: str, collected: dict[str, object]) -> UnderstandResult:
+async def understand(
+    text: str, collected: dict[str, object], lang: str = HINDI
+) -> UnderstandResult:
+    """`lang` is the caller's language; the text is in text_language(lang)."""
     async with _core(settings.understand_timeout_s) as c:
         r = await c.post(
             "/understand",
-            json={"text": text, "lang": settings.speech_language, "collected": collected},
+            json={"text": text, "lang": text_language(lang), "collected": collected},
         )
         r.raise_for_status()
         return UnderstandResult.model_validate(r.json())
