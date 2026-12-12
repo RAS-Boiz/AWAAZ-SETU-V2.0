@@ -70,9 +70,7 @@ class NominatimGeocoder:
                 "addressdetails": "0",
             }
         )
-        request = Request(
-            f"{self.endpoint}?{params}", headers={"User-Agent": self.user_agent}
-        )
+        request = Request(f"{self.endpoint}?{params}", headers={"User-Agent": self.user_agent})
         try:
             with urlopen(request, timeout=8) as response:
                 results = json.loads(response.read())
