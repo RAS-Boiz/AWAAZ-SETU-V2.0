@@ -40,11 +40,15 @@ confirms. Officers see every ticket as it arrives, in a table and on a map.
 
 | Citizen: report by voice | Citizen: on a phone |
 |---|---|
-| <img src="docs/images/citizen-report.png" alt="Citizen page after filing a Hindi complaint: completed steps, conversation, ticket number AS-1010 and its location on a map" width="560"> | <img src="docs/images/citizen-mobile.png" alt="Citizen page on a phone, listening for the location of the problem" width="260"> |
+| <img src="docs/images/citizen-report.png" alt="Citizen page after filing a Hindi complaint: completed steps, conversation, ticket number AS-1016, its suggested ward and its approximate location on a map" width="560"> | <img src="docs/images/citizen-mobile.png" alt="Citizen page on a phone, listening for the location of the problem" width="260"> |
 
 | Officer: ticket table | Officer: map view |
 |---|---|
-| <img src="docs/images/officer-tickets.png" alt="Officer dashboard with summary tiles and a table of grievance tickets" width="420"> | <img src="docs/images/officer-map.jpg" alt="Officer dashboard map of Bengaluru with tickets coloured by category" width="420"> |
+| <img src="docs/images/officer-tickets.png" alt="Officer dashboard: summary tiles, queue, sort and jurisdiction filters, and a ticket table with priority, department, ward, reporter count, status and overdue deadlines" width="420"> | <img src="docs/images/officer-map.jpg" alt="Officer dashboard map of Bengaluru with ward boundaries and ticket pins coloured by priority, numbered and sized by the number of reporters" width="420"> |
+
+| Officer: one ticket | Officer: callbacks |
+|---|---|
+| <img src="docs/images/officer-ticket.png" alt="Ticket AS-1001, a pothole at Silk Board Junction: high priority, injury reported, overdue; status buttons, what three callers said with a recording to play, its ward and map, and its history" width="420"> | <img src="docs/images/officer-callbacks.png" alt="Callbacks queue: three calls the voice agent handed to a person, two past their 30-minute promise, each with a Mark as called button" width="420"> |
 
 <sub>The screenshots use sample complaints on a local stack.</sub>
 
