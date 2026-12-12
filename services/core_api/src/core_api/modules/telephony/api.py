@@ -5,11 +5,13 @@ from uuid import UUID, uuid4
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, Request, Response
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaaz_contracts.models import CallMode, StreamUrl, TelephonyProvider
 from core_api.db.models import CallSession, Notification
 from core_api.db.session import get_session
+from core_api.modules.missed_calls import service as missed_calls
 from core_api.modules.notifications.service import link_session
 from core_api.settings import settings
 
@@ -94,27 +96,99 @@ async def vobiz_answer(request: Request, db: AsyncSession = Depends(get_session)
     mode = CallMode.VERIFY if outbound and notification else CallMode.INTAKE
     linked = notification if mode == CallMode.VERIFY else None
     sid = await _new_session(db, call_sid, citizen, mode, linked)
+    # Our call back after a missed call carries ?missed=<id>: the citizen picked up.
+    if mode == CallMode.INTAKE and (missed := _uuid(p.get("missed"))) is not None:
+        async with db.begin():
+            if not await missed_calls.answered(db, missed, sid):
+                log.warning("vobiz answer: unknown missed call %s", missed)
     ws_url = escape(_voice_url(sid, TelephonyProvider.VOBIZ, mode))  # '&' must be '&amp;' in XML
+    # One number for calls and missed calls: ring a few seconds before picking up (unbilled);
+    # hanging up meanwhile is a missed call (see call_status).
+    ring = settings.missed_call_ring_s if not outbound else 0
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         "<Response>\n"
-        '  <Stream bidirectional="true" audioTrack="inbound" keepCallAlive="true"'
+        + (f'  <Wait length="{ring}"/>\n' if ring > 0 else "")
+        + '  <Stream bidirectional="true" audioTrack="inbound" keepCallAlive="true"'
         f' contentType="audio/x-l16;rate=8000">{ws_url}</Stream>\n'
         "</Response>\n"
     )
     return Response(content=xml, media_type="application/xml")
 
 
+# Rejects the call before it is answered, so the caller is not charged (Vobiz: "Place Hangup
+# first to reject a call without billing it"). "busy" sounds like an engaged line.
+REJECT_XML = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Hangup reason="busy"/>\n</Response>\n'
+)
+
+
+@router.api_route("/vobiz/missed", methods=["GET", "POST"])
+async def vobiz_missed(request: Request, db: AsyncSession = Depends(get_session)) -> Response:
+    """Answer URL of the missed-call number: reject unanswered, then queue a call back."""
+    p = await _params(request)
+    call_sid = p.get("CallUUID") or p.get("CallUuid") or p.get("call_uuid")
+    try:
+        outcome = await missed_calls.record(db, p.get("From") or p.get("from") or "", call_sid)
+        log.info("missed call: call_uuid=%s outcome=%s", call_sid, outcome)
+    except Exception:  # the caller must hear "busy" whatever happens here
+        log.exception("missed call not recorded: call_uuid=%s", call_sid)
+    return Response(content=REJECT_XML, media_type="application/xml")
+
+
+UNANSWERED = {"cancel", "canceled", "cancelled", "no-answer", "busy", "timeout"}
+
+
+def never_answered(p: dict[str, str]) -> bool:
+    """Did this call end before it was answered? Only clear signs count: a cancelled or
+    unanswered status, nothing billed, or an empty answer time."""
+    status = (p.get("CallStatus") or p.get("Status") or "").lower()
+    if status in UNANSWERED:
+        return True
+    if p.get("BillDuration", "").strip() == "0":
+        return True
+    return "AnswerTime" in p and not p["AnswerTime"].strip()
+
+
 @router.api_route("/status", methods=["GET", "POST"])
-async def call_status(request: Request) -> dict[str, bool]:
-    """Exotel Passthru / Vobiz hangup callback. Week 1: log only; week 7 turns these into events."""
+async def call_status(request: Request, db: AsyncSession = Depends(get_session)) -> dict[str, bool]:
+    """Exotel Passthru / Vobiz hangup callback: logged; with MISSED_CALL_RING_S on, an incoming
+    call that hung up before we picked up is a missed call, and we call back."""
     params = await _params(request)
+    call_sid = params.get("CallSid") or params.get("CallUUID")
     log.info(
-        "call status: call_sid=%s status=%s hangup=%s by=%s duration=%s",
-        params.get("CallSid") or params.get("CallUUID"),
+        "call status: call_sid=%s status=%s hangup=%s by=%s duration=%s bill=%s keys=%s",
+        call_sid,
         params.get("Status") or params.get("CallStatus"),
         params.get("HangupCauseName") or params.get("HangupCause"),
         params.get("HangupSource"),
         params.get("Duration"),
+        params.get("BillDuration"),
+        sorted(params),
     )
+    inbound = (params.get("Direction") or "inbound").lower() != "outbound"
+    if settings.missed_call_ring_s > 0 and call_sid and inbound and never_answered(params):
+        try:
+            await _missed_while_ringing(db, call_sid, params)
+        except Exception:
+            log.exception("missed call not recorded: call_uuid=%s", call_sid)
     return {"ok": True}
+
+
+async def _missed_while_ringing(db: AsyncSession, call_sid: str, p: dict[str, str]) -> None:
+    async with db.begin():
+        session = (
+            await db.execute(
+                select(CallSession)
+                .where(
+                    CallSession.exotel_call_sid == call_sid,
+                    CallSession.mode == CallMode.INTAKE.value,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        caller = session.caller_phone if session is not None else None
+    if session is None:  # not a call that rang our number (our own unanswered calls have none)
+        return
+    outcome = await missed_calls.record(db, caller or p.get("From") or "", call_sid)
+    log.info("missed call (hung up while ringing): call_uuid=%s outcome=%s", call_sid, outcome)

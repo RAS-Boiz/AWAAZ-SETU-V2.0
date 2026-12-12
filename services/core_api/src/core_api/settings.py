@@ -70,6 +70,23 @@ class Settings(BaseSettings):
     notify_retry_minutes: int = 30
     notify_answer_timeout_s: int = 240
     notify_poll_s: float = 5.0
+    # Missed-call intake: a citizen rings our missed-call number, we reject it unanswered (so
+    # it costs them nothing) and call back with the complaint conversation. The citizen asked
+    # for the call, so the window is wider than for verify calls; retries come sooner.
+    # One number for both: MISSED_CALL_RING_S > 0 lets an incoming call ring that many seconds
+    # before we pick up (Vobiz: a leading <Wait> is not billed). A caller who hangs up during
+    # the ringing gave a missed call and is called back; one who stays on talks to the agent.
+    # 0 = off (a separate missed-call number can still use /telephony/vobiz/missed).
+    missed_call_ring_s: int = 0
+    missed_call_start_hour: int = 7
+    missed_call_end_hour: int = 22
+    missed_call_max_attempts: int = 2
+    missed_call_retry_minutes: int = 5
+    missed_call_answer_timeout_s: int = 120
+    # Against prank loops: no new callback this soon after one they answered, and at most
+    # this many missed calls taken from one number a day.
+    missed_call_cooldown_minutes: int = 10
+    missed_call_daily_limit: int = 5
 
 
 settings = Settings()

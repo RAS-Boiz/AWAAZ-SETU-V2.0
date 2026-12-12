@@ -140,6 +140,27 @@ nothing, more than 8 turns, or the keypad menu missed twice hand the call to a p
 the caller said is saved for an officer to review and a callback is logged ("our staff will
 call you within 30 minutes").
 
+#### Missed calls
+
+Citizens with no call balance can give a missed call: we reject it before it is answered, so
+it costs them nothing, and call them back with the same complaint conversation. To set it up,
+point a Vobiz number's application answer URL at `https://<api host>/telephony/vobiz/missed`
+(POST). That endpoint always answers `<Hangup reason="busy"/>`, which Vobiz documents as
+rejecting the call without billing it, and queues a callback. The notifier places it from
+`VOBIZ_FROM_NUMBER` between 07:00 and 22:00 India time (a late-night missed call is returned at
+07:00), tries twice, 5 minutes apart, and gives up after that. Ringing again while a callback is
+queued adds nothing; a number that answered a callback in the last 10 minutes, or that gave 5
+missed calls in a day, is not called again; do-not-contact citizens are never called. All of
+this is set by `MISSED_CALL_*` in `.env`. Phone numbers are stored encrypted, like the citizens'
+(`CITIZEN_DATA_KEY` is required).
+
+One number can do both. With `MISSED_CALL_RING_S=8`, an incoming call on the main number
+rings for 8 seconds before we pick up (a leading `<Wait>`, which Vobiz does not bill). A caller
+who hangs up during the ringing gave a missed call and is called back; one who stays on talks
+to the agent. The hangup callback (`/telephony/status`, the application's hangup URL) decides:
+a cancelled or unanswered status, `BillDuration=0` or an empty `AnswerTime` counts as a missed
+call; anything less clear does not. `0` (the default) turns this off.
+
 Try the protocol without a telephony account:
 
 ```bash
