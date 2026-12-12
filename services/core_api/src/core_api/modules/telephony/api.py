@@ -1,15 +1,16 @@
 """Exotel-facing endpoints (M1). No conversation logic lives here: sessions and webhooks only."""
 
 import logging
-from uuid import uuid4
+from uuid import UUID, uuid4
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaaz_contracts.models import CallMode, StreamUrl, TelephonyProvider
-from core_api.db.models import CallSession
+from core_api.db.models import CallSession, Notification
 from core_api.db.session import get_session
+from core_api.modules.notifications.service import link_session
 from core_api.settings import settings
 
 log = logging.getLogger(__name__)
@@ -25,7 +26,13 @@ async def _params(request: Request) -> dict[str, str]:
     return params
 
 
-async def _new_session(db: AsyncSession, call_sid: str | None, caller: str | None) -> str:
+async def _new_session(
+    db: AsyncSession,
+    call_sid: str | None,
+    caller: str | None,
+    mode: CallMode = CallMode.INTAKE,
+    notification_id: UUID | None = None,
+) -> str:
     sid = f"sess_{uuid4().hex[:12]}"
     async with db.begin():
         db.add(
@@ -34,14 +41,24 @@ async def _new_session(db: AsyncSession, call_sid: str | None, caller: str | Non
                 # Column predates Vobiz; it holds the provider's call ID for either provider.
                 exotel_call_sid=call_sid,
                 caller_phone=caller,
-                mode=CallMode.INTAKE.value,
+                mode=mode.value,
+                notification_id=notification_id,
             )
         )
+        if notification_id is not None:
+            await link_session(db, notification_id, sid)
     return sid
 
 
-def _voice_url(sid: str, provider: TelephonyProvider) -> str:
-    url = f"{settings.voice_wss_base}?session={sid}&mode={CallMode.INTAKE.value}"
+def _uuid(value: str | None) -> UUID | None:
+    try:
+        return UUID(value) if value else None
+    except ValueError:
+        return None
+
+
+def _voice_url(sid: str, provider: TelephonyProvider, mode: CallMode = CallMode.INTAKE) -> str:
+    url = f"{settings.voice_wss_base}?session={sid}&mode={mode.value}"
     if provider is not TelephonyProvider.EXOTEL:  # Exotel is the voice agent's default
         url += f"&provider={provider.value}"
     return url
@@ -67,8 +84,17 @@ async def vobiz_answer(request: Request, db: AsyncSession = Depends(get_session)
     # The citizen is "From" on a call they make, but "To" on a call we place to them.
     outbound = (p.get("Direction") or "").lower() == "outbound"
     citizen = p.get("To") if outbound else p.get("From") or p.get("from")
-    sid = await _new_session(db, call_sid, citizen)
-    ws_url = escape(_voice_url(sid, TelephonyProvider.VOBIZ))  # '&' must be '&amp;' in XML
+    # Our verify calls carry ?notification=<id> on the answer URL.
+    notification = _uuid(p.get("notification"))
+    if notification is not None:
+        async with db.begin():
+            if await db.get(Notification, notification) is None:
+                log.warning("vobiz answer: unknown notification %s", notification)
+                notification = None
+    mode = CallMode.VERIFY if outbound and notification else CallMode.INTAKE
+    linked = notification if mode == CallMode.VERIFY else None
+    sid = await _new_session(db, call_sid, citizen, mode, linked)
+    ws_url = escape(_voice_url(sid, TelephonyProvider.VOBIZ, mode))  # '&' must be '&amp;' in XML
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         "<Response>\n"

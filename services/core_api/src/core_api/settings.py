@@ -56,5 +56,20 @@ class Settings(BaseSettings):
     # it once set: existing rows could no longer be found or decrypted.
     citizen_data_key: str = ""
 
+    # Outbound calls (notify/verify). OUTBOUND_PROVIDER: "fake" (logs only) or "vobiz".
+    outbound_provider: str = "fake"
+    vobiz_auth_id: str = ""
+    vobiz_auth_token: str = ""
+    vobiz_from_number: str = ""  # one of our Vobiz numbers
+    vobiz_api_base: str = "https://api.vobiz.ai/api/v1"
+    # Calling rules: hours in India time, attempts per citizen, the gap between them, and how
+    # long an unanswered call waits before it counts as a failed attempt.
+    notify_start_hour: int = 9
+    notify_end_hour: int = 20
+    notify_max_attempts: int = 3
+    notify_retry_minutes: int = 30
+    notify_answer_timeout_s: int = 240
+    notify_poll_s: float = 5.0
+
 
 settings = Settings()

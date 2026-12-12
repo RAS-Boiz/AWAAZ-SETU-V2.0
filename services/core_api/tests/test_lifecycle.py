@@ -53,8 +53,10 @@ async def test_work_starts_then_resolves_with_a_photo(client, officer, count):
     assert r.status_code == 200, r.text
 
     events = (await client.get(f"/tickets/{ticket}/events")).json()
-    assert [e["kind"] for e in events] == ["created", "status_changed", "status_changed"]
-    done = events[-1]
+    kinds = [e["kind"] for e in events]
+    assert kinds == ["created", "status_changed", "status_changed", "citizen_notified"]
+    assert events[-1]["data"]["stage"] == "queued"  # resolving queues the verify calls
+    done = events[-2]
     assert (done["from_status"], done["to_status"]) == ("in_progress", "resolved")
     assert done["actor_kind"] == "officer" and done["actor_name"] == "Test Officer"
     assert done["note"] == "Pit filled" and done["has_photo"]

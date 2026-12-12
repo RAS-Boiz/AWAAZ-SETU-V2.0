@@ -22,6 +22,9 @@ from awaaz_contracts.models import (
     GeoResolveResult,
     LandmarkMatch,
     UnderstandResult,
+    VerifyAnswer,
+    VerifyContext,
+    VerifyResponse,
 )
 from voice_agent.audio import to_wav
 from voice_agent.settings import settings
@@ -143,6 +146,47 @@ async def request_callback(
         try:
             async with _core(settings.core_api_timeout_s) as c:
                 r = await c.post("/callbacks", json=body.model_dump(mode="json"))
+                r.raise_for_status()
+                return
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code < 500:
+                raise
+            last = exc
+        except httpx.HTTPError as exc:
+            last = exc
+    assert last is not None
+    raise last
+
+
+async def verify_context(session: str) -> VerifyContext:
+    """What to say on a verify call (the Core API linked this session to a notification)."""
+    last: Exception | None = None
+    for _ in range(2):
+        try:
+            async with _core(settings.core_api_timeout_s) as c:
+                r = await c.get(f"/notifications/session/{session}")
+                r.raise_for_status()
+                return VerifyContext.model_validate(r.json())
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code < 500:
+                raise
+            last = exc
+        except httpx.HTTPError as exc:
+            last = exc
+    assert last is not None
+    raise last
+
+
+async def verify_response(notification_id: str, response: VerifyResponse, session: str) -> None:
+    """The citizen's answer (idempotent on the Core API side, so a retry is safe)."""
+    body = VerifyAnswer(response=response, session_id=session)
+    last: Exception | None = None
+    for _ in range(2):
+        try:
+            async with _core(settings.core_api_timeout_s) as c:
+                r = await c.post(
+                    f"/notifications/{notification_id}/response", json=body.model_dump(mode="json")
+                )
                 r.raise_for_status()
                 return
         except httpx.HTTPStatusError as exc:
