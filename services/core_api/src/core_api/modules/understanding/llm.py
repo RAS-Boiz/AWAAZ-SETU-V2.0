@@ -20,10 +20,15 @@ SYSTEM = (
     "Hinglish, Kannada or English. Categories: pothole (damaged road), water (drinking water "
     "supply or pipe leak), garbage (waste not collected), streetlight (street lamp not "
     "working), drain (blocked drain, sewage, waterlogging), other. Use null when the text "
-    "does not say. landmark_text is the place words exactly as spoken (e.g. 'MG Road bus "
-    "stop ke paas'), or null. injury is true only if someone was hurt, false if the caller "
-    "says nobody was hurt. emergency is true for fire, electrocution, a fallen live wire, a "
-    "gas leak or a collapse. summary_en is one short English sentence. Return only JSON."
+    "does not say. landmark_text must preserve the complete place name exactly as spoken, "
+    "including a specific layout or street and its broader locality/city when both are present "
+    "(for example, 'Green Glen Layout, Bellandur'); do not replace a specific layout with only "
+    "the broader locality. Exclude the problem and injury details from landmark_text. For a "
+    "phrase like 'near MG Road bus stop', keep 'MG Road bus stop'. Use null only when no place "
+    "is present. injury is true only if someone was hurt, false if the caller says nobody was "
+    "hurt. emergency is true for fire, electrocution, a fallen live wire, severe bleeding, "
+    "unconsciousness, breathing difficulty, a gas leak or a collapse. summary_en is one short "
+    "English sentence. Return only JSON."
 )
 
 SCHEMA = {

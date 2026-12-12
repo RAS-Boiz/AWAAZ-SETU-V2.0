@@ -19,9 +19,9 @@ class Settings(BaseSettings):
     ai_timeout_s: float = 2.5
 
     # Turn-taking, in milliseconds of call audio.
-    utterance_silence_ms: int = 650  # quiet that ends an utterance (plan: 0.5-0.7 s)
+    utterance_silence_ms: int = 1_100  # tolerate natural pauses in phone speech
     speech_start_ms: int = 200  # loud audio that starts one (and interrupts the agent)
-    max_utterance_ms: int = 15_000
+    max_utterance_ms: int = 25_000  # leave headroom under Saaras REST's 30-second limit
     no_input_ms: int = 7_000  # silence after a question before asking again
     max_call_ms: int = 600_000  # a call longer than 10 minutes is wound up
     recording_max_bytes: int = 28 * 1024 * 1024  # under the Core API's 30 MB limit

@@ -66,6 +66,14 @@ EMERGENCY_WORDS = (
     "collapse", "collapsed", "electrocuted", "electrocution", "spark", "dhuan", "smoke",
 )  # fmt: skip
 
+# Severe injury indicators trigger the urgent 112 guidance. A report of a minor injury by
+# itself still follows the normal complaint flow and asks whether ambulance help is needed.
+URGENT_INJURY_WORDS = (
+    "blood gushing", "gushing blood", "heavy bleeding", "bleeding heavily", "severe bleeding",
+    "uncontrolled bleeding", "unconscious", "not breathing", "cannot breathe", "can't breathe",
+    "difficulty breathing", "saans nahi aa rahi", "behosh", "bahut khoon beh", "ambulance now",
+)  # fmt: skip
+
 INJURY_WORDS = (
     "chot", "chhot", "ghayal", "injured", "injury", "hurt", "gir gaya", "gir gayi",
     "gir gaye", "accident", "haddi", "khoon", "bleeding", "fracture", "hospital",
@@ -89,6 +97,7 @@ def _phrase_tokens(phrases: tuple[str, ...]) -> list[tuple[str, tuple[str, ...]]
 
 _CATEGORY = {c: _phrase_tokens(words) for c, words in CATEGORY_WORDS.items()}
 _EMERGENCY = _phrase_tokens(EMERGENCY_WORDS)
+_URGENT_INJURY = _phrase_tokens(URGENT_INJURY_WORDS)
 _INJURY = _phrase_tokens(INJURY_WORDS)
 _NEGATIONS = {fold(n) for n in NEGATIONS if " " not in n}
 _FILLERS = {fold(f) for f in FILLERS if " " not in f}
@@ -134,7 +143,9 @@ def category_hits(toks: list[str]) -> dict[Category, int]:
 
 
 def is_emergency(toks: list[str]) -> bool:
-    return bool(find(_EMERGENCY, toks))
+    return bool(find(_EMERGENCY, toks)) or (
+        injury(toks) is True and bool(find(_URGENT_INJURY, toks))
+    )
 
 
 def injury(toks: list[str]) -> bool | None:
