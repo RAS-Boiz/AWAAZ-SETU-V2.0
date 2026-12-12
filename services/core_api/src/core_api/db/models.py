@@ -51,6 +51,10 @@ class CallSession(Base):
     exotel_call_sid: Mapped[str | None] = mapped_column(String, index=True)
     caller_phone: Mapped[str | None] = mapped_column(String)  # week 2+: hash + encrypt
     mode: Mapped[str] = mapped_column(String, default="intake")
+    # Verify/notify calls: the notification this call delivers.
+    notification_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("notifications.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -328,6 +332,8 @@ class Notification(Base):
     # e.g. "notify_resolved:<ticket>:<citizen>:2" so a retried workflow never sends twice.
     dedupe_key: Mapped[str] = mapped_column(String, unique=True)
     session_id: Mapped[str | None] = mapped_column(String)  # the last outbound call
+    response: Mapped[str | None] = mapped_column(String)  # VerifyResponse
+    round: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # nth resolve
     last_error: Mapped[str | None] = mapped_column(Text)
     scheduled_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

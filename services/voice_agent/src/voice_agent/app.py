@@ -38,6 +38,7 @@ from voice_agent.audio import BYTES_PER_MS, Segmenter, duration_ms
 from voice_agent.dialogue import (
     CALLBACK_INTRO,
     Action,
+    Answer,
     Dialogue,
     Hangup,
     P,
@@ -47,6 +48,7 @@ from voice_agent.dialogue import (
     callback_text,
 )
 from voice_agent.settings import settings
+from voice_agent.verify import VerifyDialogue
 
 logging.basicConfig(
     level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s"
@@ -297,6 +299,20 @@ async def perform(call: Call, actions: list[Action], timing: dict[str, float]) -
                 more = call.dialogue.on_submit_failed()
             if await perform(call, more, timing):
                 return True
+        elif isinstance(action, Answer):
+            verify = call.dialogue
+            assert isinstance(verify, VerifyDialogue) and verify.context is not None
+            try:
+                await services.verify_response(
+                    str(verify.context.notification_id), action.response, call.session
+                )
+                log.info("verify answer: session=%s response=%s", call.session, action.response)
+                more = verify.on_answer_saved(action.response)
+            except Exception:
+                log.exception("verify answer failed: session=%s", call.session)
+                more = verify.on_answer_failed()
+            if await perform(call, more, timing):
+                return True
         elif isinstance(action, Hangup):
             log.info("call outcome: session=%s outcome=%s", call.session, action.outcome)
             # Let the goodbye finish playing (stream time runs at call speed), then hang up.
@@ -398,6 +414,11 @@ async def save_session(call: Call) -> None:
 
 async def brain(call: Call) -> None:
     """Handles one event at a time, so the dialogue never sees two turns at once."""
+    if isinstance(call.dialogue, VerifyDialogue):
+        try:
+            call.dialogue.context = await services.verify_context(call.session)
+        except Exception:
+            log.exception("verify context unavailable: session=%s", call.session)
     if await perform(call, call.dialogue.start(), {}):
         return
     await save_session(call)
@@ -475,6 +496,8 @@ async def media_stream(
         log.warning("unknown provider %r, using exotel", provider)
         prov = TelephonyProvider.EXOTEL
     call = Call(ws=ws, session=session, provider=prov)
+    if mode == CallMode.VERIFY.value:
+        call.dialogue = VerifyDialogue()
     thinker: asyncio.Task[None] | None = None
     call_sid: str | None = None
     try:

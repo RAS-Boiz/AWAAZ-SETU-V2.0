@@ -20,6 +20,8 @@ from awaaz_contracts.models import (
     LandmarkMatch,
     TelephonyProvider,
     UnderstandResult,
+    VerifyContext,
+    VerifyResponse,
 )
 from voice_agent import app as agent
 from voice_agent import fake_vobiz, services
@@ -67,6 +69,7 @@ class Fakes:
         self.tts_down = False
         self.understand_delay_s = 0.0
         self.understand_failures = 0  # how many /understand calls fail first
+        self.verify_answers: list[tuple[str, VerifyResponse, str]] = []
 
 
 @pytest.fixture
@@ -111,7 +114,22 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
     async def save_session(session: str, state: dict[str, Any]) -> None:
         f.sessions.append({"session": session, **state})
 
+    async def verify_context(session: str) -> VerifyContext:
+        return VerifyContext(
+            notification_id="00000000-0000-0000-0000-0000000000aa",
+            ticket_number="AS-1012",
+            department="Roads",
+            lang="hi-IN",
+            intro="टिकट {ticket}, {department} ने हल कर दी है।",
+            question="क्या यह ठीक हो गई है? हाँ के लिए 1, नहीं के लिए 2 दबाइए।",
+        )
+
+    async def verify_response(notification_id: str, response: VerifyResponse, session: str) -> None:
+        f.verify_answers.append((notification_id, response, session))
+
     for name, fn in [
+        ("verify_context", verify_context),
+        ("verify_response", verify_response),
         ("transcribe", transcribe),
         ("speak", speak),
         ("understand", understand),
@@ -418,3 +436,23 @@ async def test_final_state_is_saved_when_the_caller_hangs_up_during_the_goodbye(
         await ws.send(json.dumps({"event": "stop"}))  # hangs up while the goodbye plays
         await asyncio.wait_for(phone.closed.wait(), 5)
     await until(lambda: fakes.sessions[-1]["outcome"] == "filed")
+
+
+async def test_verify_call_press_2_sends_disputed_and_hangs_up(server, fakes):
+    """We call the citizen after a resolve: "is it fixed?" -> 2 -> reopened, thanks, goodbye."""
+    verify_url = url(server, "ver1", TelephonyProvider.VOBIZ).replace("mode=intake", "mode=verify")
+    async with websockets.connect(verify_url) as ws:
+        phone = Phone(ws, TelephonyProvider.VOBIZ)
+        await phone.start()
+        await until(lambda: len(fakes.spoken) == 1)
+        assert "ए एस, एक शून्य एक दो" in fakes.spoken[0] and "सड़क विभाग" in fakes.spoken[0]
+        await phone.audio(quiet(300))
+        await phone.press("2")
+        await until(lambda: len(fakes.verify_answers) == 1)
+        await phone.audio(quiet(1500))
+        await asyncio.wait_for(phone.closed.wait(), 5)
+    assert fakes.verify_answers == [
+        ("00000000-0000-0000-0000-0000000000aa", VerifyResponse.DISPUTED, "ver1")
+    ]
+    assert "फिर से खोल दी गई" in fakes.spoken[-1]
+    assert fakes.filed == []  # a verify call never files a complaint

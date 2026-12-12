@@ -420,3 +420,26 @@ class CreateSession(BaseModel):
 class SessionCreated(BaseModel):
     session_id: str
     stream_url: str
+
+
+class VerifyResponse(StrEnum):
+    CONFIRMED = "confirmed"  # pressed 1 / said yes: it is fixed
+    DISPUTED = "disputed"  # pressed 2 / said no: it is not fixed
+
+
+class VerifyContext(BaseModel):
+    """GET /notifications/session/{session_id}: what a verify call says, for the voice agent."""
+
+    notification_id: UUID
+    ticket_number: str  # "AS-1005"
+    department: str
+    lang: str
+    intro: str  # template notify_resolved, placeholders unfilled: {ticket}, {department}
+    question: str  # template verify_question
+
+
+class VerifyAnswer(BaseModel):
+    """POST /notifications/{id}/response from the voice agent."""
+
+    response: VerifyResponse
+    session_id: str = Field(max_length=200)

@@ -17,12 +17,6 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from awaaz_contracts.events import (
-    EventType,
-    TicketReopened,
-    TicketResolved,
-    TicketStatusChanged,
-)
 from awaaz_contracts.models import (
     ActorKind,
     NoteCode,
@@ -36,8 +30,8 @@ from awaaz_contracts.models import (
 )
 from core_api.db.models import Officer, Ticket, TicketEvent
 from core_api.db.session import get_session
-from core_api.events import history, outbox_event
 from core_api.modules.auth.deps import current_officer
+from core_api.modules.lifecycle.transitions import current_status, transition
 from core_api.modules.tickets.api import _summary, _summary_query
 from core_api.settings import settings
 
@@ -134,7 +128,7 @@ async def change_status(
         ticket = await db.get(Ticket, ticket_id, with_for_update=True)
         if ticket is None:
             raise HTTPException(404, detail="ticket not found")
-        current = _status(ticket.status)
+        current = current_status(ticket)
         if not can_transition(current, body.status):
             raise HTTPException(
                 409, detail=f"A ticket that is {current.value} cannot become {body.status.value}"
@@ -144,39 +138,16 @@ async def change_status(
         if body.status == TicketStatus.RESOLVED and body.photo_key is None:
             raise HTTPException(422, detail="Add a photo of the fixed problem to resolve it")
 
-        ticket.status = body.status.value
-        db.add(
-            history(
-                ticket.id,
-                TicketEventKind.STATUS_CHANGED,
-                actor=ActorKind.OFFICER,
-                officer_id=officer.id,
-                from_status=current.value,
-                to_status=body.status.value,
-                note_code=body.note_code.value,
-                note=(body.note or "").strip() or None,
-                photo_key=body.photo_key,
-            )
+        await transition(
+            db,
+            ticket,
+            body.status,
+            body.note_code,
+            actor=ActorKind.OFFICER,
+            officer_id=officer.id,
+            note=(body.note or "").strip() or None,
+            photo_key=body.photo_key,
         )
-        aggregate = str(ticket.id)
-        changed = TicketStatusChanged(
-            ticket_id=aggregate,
-            from_status=current.value,
-            to_status=body.status.value,
-            note_code=body.note_code.value,
-            actor_kind=ActorKind.OFFICER.value,
-            actor_id=str(officer.id),
-        )
-        events = [outbox_event(EventType.TICKET_STATUS_CHANGED, aggregate, changed.model_dump())]
-        if body.status == TicketStatus.RESOLVED:
-            resolved = TicketResolved(
-                ticket_id=aggregate, photo_key=body.photo_key, reporter_count=ticket.reporter_count
-            )
-            events.append(outbox_event(EventType.TICKET_RESOLVED, aggregate, resolved.model_dump()))
-        elif body.status == TicketStatus.REOPENED:
-            reopened = TicketReopened(ticket_id=aggregate, reason=body.note_code.value)
-            events.append(outbox_event(EventType.TICKET_REOPENED, aggregate, reopened.model_dump()))
-        db.add_all(events)
     row = (await db.execute(_summary_query()[0].where(Ticket.id == ticket_id))).one()
     return TicketSummary(**_summary(row))
 

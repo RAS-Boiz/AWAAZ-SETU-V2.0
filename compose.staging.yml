@@ -63,6 +63,18 @@ services:
     image: ${IMAGE_REPO}/awaaz-core_api:staging
     command: ["python", "-m", "core_api.outbox_relay"]
 
+  # Verify calls after a ticket is resolved. VOBIZ_AUTH_ID, VOBIZ_AUTH_TOKEN and
+  # VOBIZ_FROM_NUMBER come from .env; calls go out 09:00-20:00 India time unless
+  # NOTIFY_START_HOUR / NOTIFY_END_HOUR in .env say otherwise.
+  notifier:
+    <<: *py
+    image: ${IMAGE_REPO}/awaaz-core_api:staging
+    command: ["python", "-m", "core_api.notifier"]
+    environment:
+      OUTBOUND_PROVIDER: vobiz
+      PUBLIC_API_BASE: https://api-staging.awaazsetu.in
+    depends_on: { postgres: { condition: service_healthy } }
+
   workers:
     <<: *py
     image: ${IMAGE_REPO}/awaaz-workers:staging

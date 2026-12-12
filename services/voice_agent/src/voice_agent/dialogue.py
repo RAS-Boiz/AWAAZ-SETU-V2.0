@@ -35,6 +35,7 @@ from awaaz_contracts.models import (
     CreateComplaint,
     LandmarkMatch,
     UnderstandResult,
+    VerifyResponse,
 )
 
 # Categories where the department needs to know whether someone was hurt (same as /understand).
@@ -73,6 +74,10 @@ class Outcome(StrEnum):
     CALLBACK = "callback"  # nothing usable said: only a callback logged
     CANCELLED = "cancelled"
     FAILED = "failed"  # the Core API refused or was down
+    # Verify calls (we call the citizen after the ticket is resolved).
+    CONFIRMED = "confirmed"  # it is fixed
+    DISPUTED = "disputed"  # it is not fixed
+    NO_ANSWER = "no_answer"  # no usable answer: the Core API calls again later
 
 
 @dataclass(frozen=True)
@@ -99,7 +104,14 @@ class Hangup:
     outcome: Outcome
 
 
-Action = Say | Submit | RequestCallback | Hangup
+@dataclass(frozen=True)
+class Answer:
+    """Verify call: send the citizen's answer to the Core API."""
+
+    response: VerifyResponse
+
+
+Action = Say | Submit | RequestCallback | Answer | Hangup
 
 
 # ---------------------------------------------------------------- what the caller hears (hi-IN)

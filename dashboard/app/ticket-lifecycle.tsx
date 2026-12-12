@@ -199,6 +199,26 @@ export function StatusPanel({
   );
 }
 
+/** Verify calls: queued when resolved, each attempt, the citizen's answer, or giving up. */
+function describeCall(data: Record<string, unknown>): string {
+  switch (data.stage) {
+    case "queued": {
+      const n = Number(data.citizens ?? 0);
+      return n === 0
+        ? "No one to call back (no caller phone numbers on this ticket)"
+        : `Calling ${n} ${n === 1 ? "person" : "people"} to check the fix`;
+    }
+    case "calling":
+      return `Calling a reporter (attempt ${String(data.attempt ?? 1)})`;
+    case "answered":
+      return data.response === "confirmed" ? "A reporter confirmed it is fixed (pressed 1)" : "A reporter said it is not fixed (pressed 2)";
+    case "failed":
+      return `A reporter could not be reached after ${String(data.attempts ?? "")} calls`;
+    default:
+      return "Citizen contacted";
+  }
+}
+
 function describe(e: TicketEvent): string {
   switch (e.kind) {
     case "created":
@@ -210,7 +230,7 @@ function describe(e: TicketEvent): string {
     case "location_set":
       return "Location set by an officer";
     case "citizen_notified":
-      return "Citizen informed";
+      return describeCall(e.data);
     case "status_changed":
       return `${statusStyle(e.from_status ?? "new").label} → ${statusStyle(e.to_status ?? "new").label}`;
   }
