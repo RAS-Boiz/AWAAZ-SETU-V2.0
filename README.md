@@ -122,6 +122,49 @@ and the landmark list work the same for every language. Every line the agent say
 `voice_agent/lang.py`. "Is it fixed?" calls use the language the citizen reported in. Set
 `LANGUAGE_MENU=false` to skip the menu and answer in Hindi.
 
+The script decides what happens on a call; an AI model (Sarvam chat, through speech_ai
+`/phone/reply`) words what the caller hears. The questions, the "sorry, I didn't catch that"
+lines and the read-back respond to what the caller just said, in their language, much like
+the web page. Keypad instructions, ticket numbers, the language menu and the emergency line
+are always the fixed lines, and nothing is filed without a "1" or a clear yes. When the answer
+to "where is it?" is neither a known place nor contains place words, the AI checks whether it
+is a place at all (`/phone/is-place`); "my name is Ravi" or "I don't know" is asked again
+instead of read back as the location. If the AI is slow (over 2.5 s), fails, rambles or
+answers in the wrong language, the agent says the fixed line from `lang.py`. Set
+`AI_REPLIES=false` to use only the fixed lines.
+
+A call never goes round in circles. The problem, the place and the injury are each asked at
+most twice: then the problem goes to the keypad menu, and a missing place or injury answer is
+skipped (an officer places the complaint on the map). Three turns in a row that change
+nothing, more than 8 turns, or the keypad menu missed twice hand the call to a person: what
+the caller said is saved for an officer to review and a callback is logged ("our staff will
+call you within 30 minutes").
+
+Call recordings, which officers play on the ticket page, have both sides of the call: the
+caller and the agent, mixed on the call's own clock. A prompt the caller interrupted is cut where
+they started talking, as they heard it. Recordings made before this change have the caller only.
+
+#### Missed calls
+
+Citizens with no call balance can give a missed call: we reject it before it is answered, so
+it costs them nothing, and call them back with the same complaint conversation. To set it up,
+point a Vobiz number's application answer URL at `https://<api host>/telephony/vobiz/missed`
+(POST). That endpoint always answers `<Hangup reason="busy"/>`, which Vobiz documents as
+rejecting the call without billing it, and queues a callback. The notifier places it from
+`VOBIZ_FROM_NUMBER` between 07:00 and 22:00 India time (a late-night missed call is returned at
+07:00), tries twice, 5 minutes apart, and gives up after that. Ringing again while a callback is
+queued adds nothing; a number that answered a callback in the last 10 minutes, or that gave 5
+missed calls in a day, is not called again; do-not-contact citizens are never called. All of
+this is set by `MISSED_CALL_*` in `.env`. Phone numbers are stored encrypted, like the citizens'
+(`CITIZEN_DATA_KEY` is required).
+
+One number can do both. With `MISSED_CALL_RING_S=8`, an incoming call on the main number
+rings for 8 seconds before we pick up (a leading `<Wait>`, which Vobiz does not bill). A caller
+who hangs up during the ringing gave a missed call and is called back; one who stays on talks
+to the agent. The hangup callback (`/telephony/status`, the application's hangup URL) decides:
+a cancelled or unanswered status, `BillDuration=0` or an empty `AnswerTime` counts as a missed
+call; anything less clear does not. `0` (the default) turns this off.
+
 Try the protocol without a telephony account:
 
 ```bash
