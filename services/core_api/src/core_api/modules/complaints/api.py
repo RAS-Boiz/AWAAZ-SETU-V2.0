@@ -136,6 +136,8 @@ async def create_complaint(
 
     if (cached := await _stored_response(db, idempotency_key)) is not None:
         return cached  # retry -> same answer
+    if body.location_source == LocationSource.PLACE_SEARCH and reporter.kind != "service":
+        raise HTTPException(422, detail="Only the voice agent files map-search locations")
 
     # Work that needs no lock happens before the transaction.
     async with db.begin():
@@ -151,7 +153,8 @@ async def create_complaint(
 
     try:
         async with db.begin():  # ONE transaction: ticket + complaint + reporter + events + key
-            ward = landmark.ward_id if landmark else None
+            # A point of its own (GPS, pin, map search) is more exact than an area's ward.
+            ward = landmark.ward_id if landmark and body.lat is None else None
             if ward is None and lat is not None and lng is not None:
                 ward = await _nearest_ward(db, lat, lng)
             # Serialise complaints of one category in the city: identical simultaneous

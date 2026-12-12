@@ -24,6 +24,18 @@ const sortOptions = {
 } as const;
 type Sort = keyof typeof sortOptions;
 
+/** The same filters drive the table, the map and the Excel download. */
+function ticketFilters(sort: Sort, queue: "all" | "review", areaFilter: string, wardNumber: string) {
+  const filters = new URLSearchParams({ sort });
+  if (queue === "review") filters.set("needs_review", "true");
+  if (areaFilter === "verification") filters.set("ward_status", "verification_needed");
+  else if (areaFilter) {
+    filters.set("corporation", areaFilter);
+    if (Number(wardNumber) > 0) filters.set("ward_number", wardNumber);
+  }
+  return filters;
+}
+
 export default function Home() {
   const { officer, notice, signOut, expired, signedIn } = useOfficer();
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -33,17 +45,38 @@ export default function Home() {
   const [sort, setSort] = useState<Sort>("priority");
   const [areaFilter, setAreaFilter] = useState("");
   const [wardNumber, setWardNumber] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  async function downloadExcel() {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const response = await fetch(`${API_URL}/tickets/export?${ticketFilters(sort, queue, areaFilter, wardNumber)}`, { credentials: "include" });
+      if (response.status === 401) { expired(); return; }
+      if (!response.ok) throw new Error(`The server answered ${response.status}`);
+      const disposition = response.headers.get("Content-Disposition") ?? "";
+      const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "awaaz-tickets.xlsx";
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (e: unknown) {
+      setExportError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setExporting(false);
+    }
+  }
 
   useEffect(() => {
     if (!officer || !worksTickets(officer.role)) return;
     const controller = new AbortController();
-    const filters = new URLSearchParams({ sort, limit: "200" });
-    if (queue === "review") filters.set("needs_review", "true");
-    if (areaFilter === "verification") filters.set("ward_status", "verification_needed");
-    else if (areaFilter) {
-      filters.set("corporation", areaFilter);
-      if (Number(wardNumber) > 0) filters.set("ward_number", wardNumber);
-    }
+    const filters = ticketFilters(sort, queue, areaFilter, wardNumber);
+    filters.set("limit", "200");
     const load = () =>
       api<Ticket[]>(`/tickets?${filters}`, { signal: controller.signal })
         .then((data) => {
@@ -167,6 +200,12 @@ export default function Home() {
       <section className="rounded-md border border-slate-200 bg-white shadow-sm" aria-labelledby="tickets-heading">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <h2 id="tickets-heading" className="text-lg font-semibold text-navy-950">{queue === "review" ? "Tickets needing a place" : "All tickets"}</h2>
+          <div className="flex flex-wrap items-center gap-3">
+          <button type="button" onClick={() => void downloadExcel()} disabled={exporting}
+            title="Download the tickets matching these filters, with every citizen report, as an Excel file"
+            className="rounded-md border border-tricolour-green px-3 py-1.5 text-sm font-semibold text-tricolour-green hover:bg-green-50 disabled:cursor-wait disabled:opacity-60">
+            {exporting ? "Preparing…" : "Download Excel"}
+          </button>
           <div className="inline-flex rounded-md border border-navy-700 p-0.5" role="group" aria-label="Ticket view">
             {(["table", "map"] as const).map((option) => (
               <button key={option} type="button" aria-pressed={view === option}
@@ -176,7 +215,9 @@ export default function Home() {
               </button>
             ))}
           </div>
+          </div>
         </div>
+        {exportError && <p role="alert" className="border-b border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-900">The Excel file could not be prepared. {exportError}</p>}
         {view === "map" ? <div className="p-4"><TicketMap tickets={tickets} wardsUrl={`${API_URL}/wards`} linkTickets /></div> : <div className="overflow-x-auto"><table className="w-full border-collapse text-left text-sm">
           <thead className="border-b-2 border-navy-800 bg-navy-50 text-navy-950">
             <tr>
@@ -217,6 +258,7 @@ export default function Home() {
                     {t.landmark_name || t.place_text || (t.lat != null && t.lng != null ? "Device location" : <span className="text-slate-500">Not located</span>)}
                     {t.needs_review && <span className="block text-xs font-semibold text-amber-800">Needs a place</span>}
                     {t.location_source === "geocoded" && !t.landmark_name && <span className="block text-xs text-slate-500">Approximate area</span>}
+                    {t.location_source === "place_search" && <span className="block text-xs text-slate-500">Found on map from the caller&apos;s description</span>}
                     <span className="block text-xs text-slate-500">{wardStatusLabel(t.ward, t.suggested_wards)}</span>
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">{t.reporter_count}</td>

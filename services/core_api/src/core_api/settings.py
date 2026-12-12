@@ -16,6 +16,13 @@ class Settings(BaseSettings):
     llm_timeout_s: float = 0.8
     embeddings_enabled: bool = True
     embedding_cache_dir: str | None = None  # default: fastembed's temp-dir cache
+    # Map search during calls (Ola Maps Places): turns "Nagarjuna restaurant, Marathahalli"
+    # into a map point when the landmark list doesn't know the place. Empty key: off.
+    ola_maps_api_key: str = ""
+    ola_maps_base_url: str = "https://api.olamaps.io"
+    ola_maps_timeout_s: float = 1.5
+    # A found spot farther than this from the area the caller named is not trusted.
+    ola_maps_max_distance_m: float = 5000.0
     # Grouping: a new complaint joins an open ticket nearby with a similar meaning.
     group_radius_m: float = 150.0
     group_radius_water_m: float = 300.0

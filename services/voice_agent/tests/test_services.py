@@ -78,7 +78,7 @@ async def test_understand_resolve_and_upload(core):
     replies.append(httpx.Response(204))
     result = await services.understand("gaddha", {"category": None})
     assert result.category == "pothole"
-    assert await services.resolve("sony world") == []
+    assert (await services.resolve("sony world")).matches == []
     await services.upload_recording("s4", b"\x00" * 3200)
     assert [r.url.path for r in calls] == ["/understand", "/geo/resolve", "/recordings/s4"]
     assert json.loads(calls[0].content)["lang"] == "hi-IN"

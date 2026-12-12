@@ -12,7 +12,8 @@ class LocationSource(StrEnum):
     NONE = "none"
     GPS = "gps"
     MAP_PIN = "map_pin"
-    GEOCODED = "geocoded"
+    GEOCODED = "geocoded"  # an approximate area point found after filing
+    PLACE_SEARCH = "place_search"  # a spot found on the map during the call (Ola Maps)
 
 
 class Category(StrEnum):
@@ -86,6 +87,12 @@ class UnderstandResult(BaseModel):
 class GeoResolveRequest(BaseModel):
     landmark_text: str = Field(max_length=2000)
     city_id: str = DEFAULT_CITY
+    # precise: when the landmark list has no exact place, also search the map (Ola Maps)
+    # for a spot, biased towards `near` (the area the caller already named).
+    precise: bool = False
+    near_lat: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    near_lng: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    near_name: str | None = Field(default=None, max_length=200)  # added to the map search
 
 
 class LandmarkMatch(BaseModel):
@@ -98,8 +105,19 @@ class LandmarkMatch(BaseModel):
     kind: Literal["landmark", "area"] = "landmark"  # an area is too coarse to group on
 
 
+class PlacePoint(BaseModel):
+    """A specific spot (shop, building, bus stop, ...) found by a map search."""
+
+    name: str
+    address: str = ""
+    lat: float
+    lng: float
+    accuracy_m: float = Field(ge=0)
+
+
 class GeoResolveResult(BaseModel):
     matches: list[LandmarkMatch]  # 0 = unknown, 1 = resolved, 2+ = ask which one
+    point: PlacePoint | None = None  # only when asked for (precise) and found
 
 
 class CreateComplaint(BaseModel):
@@ -129,8 +147,9 @@ class CreateComplaint(BaseModel):
     def validate_coordinate_pair(self) -> Self:
         if (self.lat is None) != (self.lng is None):
             raise ValueError("lat and lng must be provided together")
-        if self.location_source not in {None, LocationSource.GPS, LocationSource.MAP_PIN}:
-            raise ValueError("Only device locations and map pins can be submitted")
+        allowed = {None, LocationSource.GPS, LocationSource.MAP_PIN, LocationSource.PLACE_SEARCH}
+        if self.location_source not in allowed:
+            raise ValueError("Only device locations, map pins and map searches can be submitted")
         if self.lat is None and (self.location_source is not None or self.accuracy_m is not None):
             raise ValueError("Location metadata requires coordinates")
         if self.location_source == LocationSource.MAP_PIN and self.accuracy_m is not None:

@@ -155,11 +155,22 @@ async def understand(
         return UnderstandResult.model_validate(r.json())
 
 
-async def resolve(landmark_text: str) -> list[LandmarkMatch]:
-    async with _core(settings.core_api_timeout_s) as c:
-        r = await c.post("/geo/resolve", json={"landmark_text": landmark_text})
+async def resolve(
+    landmark_text: str,
+    precise: bool = False,
+    near: LandmarkMatch | None = None,
+) -> GeoResolveResult:
+    """Known places for the words. `precise`: also search the map (Ola Maps) for an exact
+    spot when no known place is exact, near the area `near` the caller already named."""
+    body: dict[str, object] = {"landmark_text": landmark_text, "precise": precise}
+    if near is not None:
+        body |= {"near_lat": near.lat, "near_lng": near.lng, "near_name": near.name}
+    # A map search may take up to 1.5 s on the Core API's side.
+    timeout = settings.core_api_timeout_s + (settings.place_search_extra_s if precise else 0)
+    async with _core(timeout) as c:
+        r = await c.post("/geo/resolve", json=body)
         r.raise_for_status()
-        return GeoResolveResult.model_validate(r.json()).matches
+        return GeoResolveResult.model_validate(r.json())
 
 
 def idempotency_key(session: str) -> str:

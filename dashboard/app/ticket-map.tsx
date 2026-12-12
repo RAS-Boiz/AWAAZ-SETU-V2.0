@@ -14,7 +14,7 @@ export type TicketLocation = {
   place_text?: string | null;
   lat?: number | null;
   lng?: number | null;
-  location_source?: "gps" | "map_pin" | "geocoded" | "none";
+  location_source?: "gps" | "map_pin" | "geocoded" | "place_search" | "none";
   location_accuracy_m?: number | null;
   ward?: WardIdentity | null;
   suggested_wards?: WardIdentity[];
@@ -151,6 +151,7 @@ export default function TicketMap({
           ticket.place_text,
           ticket.location_source === "geocoded" ? "Approximate area" : null,
           ticket.location_source === "map_pin" ? "Citizen map pin" : null,
+          ticket.location_source === "place_search" ? "Found on map from the caller's description" : null,
           ticket.location_source === "gps" && ticket.location_accuracy_m != null
             ? `GPS ±${Math.round(ticket.location_accuracy_m)} m`
             : null,

@@ -36,6 +36,38 @@ def location_detail_prompt(lang: str, area: str) -> str:
     return LOCATION_DETAIL_PROMPTS.get(lang, LOCATION_DETAIL_PROMPTS[HINDI]).format(area=area)
 
 
+# Asked again while the place is not yet an exact spot on the map (at most 6 place questions).
+PLACE_CLARIFY_PROMPTS = {
+    ENGLISH: "I could not find that exact spot on the map yet. Please tell me a nearby shop, "
+    "school, temple, bus stop, or the name of the road.",
+    HINDI: "मुझे नक्शे पर वह सही जगह अभी नहीं मिली। कृपया पास की कोई दुकान, स्कूल, मंदिर, "
+    "बस स्टॉप या सड़क का नाम बताइए।",
+    KANNADA: "ನಕ್ಷೆಯಲ್ಲಿ ಆ ನಿಖರ ಸ್ಥಳ ಇನ್ನೂ ಸಿಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಹತ್ತಿರದ ಅಂಗಡಿ, ಶಾಲೆ, ದೇವಸ್ಥಾನ, "
+    "ಬಸ್ ನಿಲ್ದಾಣ ಅಥವಾ ರಸ್ತೆಯ ಹೆಸರು ತಿಳಿಸಿ.",
+    TAMIL: "வரைபடத்தில் அந்த சரியான இடம் இன்னும் கிடைக்கவில்லை. அருகிலுள்ள கடை, பள்ளி, கோயில், "
+    "பேருந்து நிறுத்தம் அல்லது சாலையின் பெயரைச் சொல்லுங்கள்.",
+    TELUGU: "మ్యాప్‌లో ఆ ఖచ్చితమైన స్థలం ఇంకా దొరకలేదు. దయచేసి దగ్గరలోని దుకాణం, పాఠశాల, గుడి, "
+    "బస్ స్టాప్ లేదా రోడ్డు పేరు చెప్పండి.",
+}
+
+# Said once when the place asks run out: the complaint is still filed, for an officer to place.
+PLACE_UNCLEAR_TEXTS = {
+    ENGLISH: "I am unable to find the exact spot on the map. Our officer will locate it.",
+    HINDI: "मैं नक्शे पर सही जगह नहीं ढूँढ पाया। हमारे अधिकारी इसे ढूँढ लेंगे।",
+    KANNADA: "ನಕ್ಷೆಯಲ್ಲಿ ನಿಖರ ಸ್ಥಳವನ್ನು ಹುಡುಕಲು ನನಗೆ ಆಗಲಿಲ್ಲ. ನಮ್ಮ ಅಧಿಕಾರಿ ಅದನ್ನು ಪತ್ತೆ ಮಾಡುತ್ತಾರೆ.",
+    TAMIL: "வரைபடத்தில் சரியான இடத்தைக் கண்டுபிடிக்க முடியவில்லை. எங்கள் அதிகாரி அதைக் கண்டுபிடிப்பார்.",
+    TELUGU: "మ్యాప్‌లో ఖచ్చితమైన స్థలాన్ని కనుగొనలేకపోయాను. మా అధికారి దాన్ని గుర్తిస్తారు.",
+}
+
+
+def place_clarify_prompt(lang: str) -> str:
+    return PLACE_CLARIFY_PROMPTS.get(lang, PLACE_CLARIFY_PROMPTS[HINDI])
+
+
+def place_unclear_text(lang: str) -> str:
+    return PLACE_UNCLEAR_TEXTS.get(lang, PLACE_UNCLEAR_TEXTS[HINDI])
+
+
 def supported(lang: str | None) -> str | None:
     """The supported language for a code like "kn-IN" or "kn", else None."""
     if not lang:

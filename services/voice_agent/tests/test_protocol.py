@@ -17,6 +17,7 @@ from awaaz_contracts.models import (
     Category,
     ComplaintCreated,
     CreateComplaint,
+    GeoResolveResult,
     LandmarkMatch,
     TelephonyProvider,
     UnderstandResult,
@@ -27,7 +28,7 @@ from voice_agent import app as agent
 from voice_agent import fake_vobiz, services
 from voice_agent.dialogue import P, callback_text
 from voice_agent.fake_exotel import fake_call
-from voice_agent.lang import EN
+from voice_agent.lang import EN, place_clarify_prompt
 
 SONY = LandmarkMatch(
     landmark_id=9, name="Sony World Signal", ward_id="w", lat=12.93, lng=77.62, score=97
@@ -103,8 +104,10 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
             raise RuntimeError("core_api down")
         return f.understood.pop(0)
 
-    async def resolve(text: str) -> list[LandmarkMatch]:
-        return f.places.pop(0) if f.places else []
+    async def resolve(
+        text: str, precise: bool = False, near: LandmarkMatch | None = None
+    ) -> GeoResolveResult:
+        return GeoResolveResult(matches=f.places.pop(0) if f.places else [])
 
     async def create_complaint(body: CreateComplaint) -> ComplaintCreated:
         f.filed.append(body)
@@ -632,7 +635,8 @@ async def test_when_the_place_check_fails_the_answer_is_taken(server, fakes, ai)
         await until(lambda: len(fakes.spoken) == 2)
         await phone.say()
         await until(lambda: len(fakes.spoken) == 3)
-    assert fakes.spoken[2] == P.ASK_INJURY  # no AI lines given: the script's question
+    # Taken as the place, not yet an exact spot: the script's clarifying question.
+    assert fakes.spoken[2] == place_clarify_prompt("hi-IN")
 
 
 # ---------------------------------------------------------------- recording: both sides

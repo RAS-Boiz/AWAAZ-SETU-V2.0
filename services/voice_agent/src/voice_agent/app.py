@@ -32,7 +32,13 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
-from awaaz_contracts.models import CallMode, LandmarkMatch, TelephonyProvider, UnderstandResult
+from awaaz_contracts.models import (
+    CallMode,
+    LandmarkMatch,
+    PlacePoint,
+    TelephonyProvider,
+    UnderstandResult,
+)
 from voice_agent import services
 from voice_agent.audio import BYTES_PER_MS, Segmenter, at_ms, duration_ms, mix, place
 from voice_agent.dialogue import (
@@ -440,24 +446,32 @@ async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -
         finally:
             timing["understand_ms"] = (time.perf_counter() - t) * 1000
     matches: list[LandmarkMatch] = []
+    point: PlacePoint | None = None
     if query := d.place_query(text, understood):
         t = time.perf_counter()
+        # Not yet an exact spot: also search the map (Ola Maps). Never in an emergency.
+        precise = d.wants_exact_place() and not (understood is not None and understood.emergency)
+        area = d.place_area()
         try:
-            matches = await ask_core(call, timing, "/geo/resolve", lambda: services.resolve(query))
+            found = await ask_core(
+                call, timing, "/geo/resolve", lambda: services.resolve(query, precise, area)
+            )
+            matches, point = found.matches, found.point
         except CoreUnavailable:
             pass  # the caller's words are kept; an officer places it
         timing["geo_ms"] = (time.perf_counter() - t) * 1000
-    place_ok = await check_place(call, text, understood, matches)
+    place_ok = point is not None or await check_place(call, text, understood, matches)
     log.info(
-        "heard: session=%s stage=%s text=%r understood=%s places=%s place_ok=%s",
+        "heard: session=%s stage=%s text=%r understood=%s places=%s map=%s place_ok=%s",
         call.session,
         d.stage,
         text[:300],
         understood.model_dump_json() if understood else None,
         [m.name for m in matches],
+        point.name if point else None,
         place_ok,
     )
-    return d.on_utterance(text, understood, matches, place_ok)
+    return d.on_utterance(text, understood, matches, place_ok, point)
 
 
 async def check_place(

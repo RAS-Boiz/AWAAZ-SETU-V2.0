@@ -11,9 +11,12 @@ from awaaz_contracts.models import (
     Category,
     ComplaintCreated,
     LandmarkMatch,
+    LocationSource,
+    PlacePoint,
     UnderstandResult,
 )
 from voice_agent.dialogue import (
+    MAX_PLACE_ASKS,
     Dialogue,
     Hangup,
     Outcome,
@@ -29,7 +32,7 @@ from voice_agent.dialogue import (
     within_words,
     yes_no,
 )
-from voice_agent.lang import EN, in_script
+from voice_agent.lang import EN, in_script, place_clarify_prompt, place_unclear_text
 
 NOW = datetime(2026, 12, 11, 10, 0, tzinfo=UTC)
 OK = Submit(needs_review=False)
@@ -67,6 +70,13 @@ def created(number="AS-1005", dup=False, reporters=1, department="Roads", days=7
 
 
 SONY = M(9, "Sony World Signal")
+
+
+def PP(name: str = "Ratna Supermarket", lat: float = 12.93, lng: float = 77.68) -> PlacePoint:
+    """A spot the map search (Ola Maps) found."""
+    return PlacePoint(name=name, address=f"{name}, Bellandur", lat=lat, lng=lng, accuracy_m=100)
+
+
 WATER_AT_SONY = ("paani nahi aa raha sony world ke paas", U(Category.WATER, "sony world"), [SONY])
 
 
@@ -122,7 +132,9 @@ def test_injury_asks_about_ambulance_and_records_the_answer_without_claiming_dis
         [M(12, "Green Glen Layout", "area")],
     )
     assert d.stage == Stage.LOCATION and keys(actions) == ["ask_location"]
-    actions = d.on_utterance("near the main road", U(), [])
+    actions = d.on_utterance("near the main road", U(), [])  # not yet an exact spot
+    assert d.stage == Stage.LOCATION and keys(actions) == ["ask_location"]
+    actions = d.on_utterance("opposite Ratna supermarket", U(), [], point=PP())
     assert d.stage == Stage.AMBULANCE and keys(actions) == ["ask_ambulance"]
     assert "cannot dispatch an ambulance" in said(actions)
     assert "hospital" not in said(actions) and "alerted" not in said(actions)
@@ -140,7 +152,7 @@ def test_injury_asks_about_ambulance_and_records_the_answer_without_claiming_dis
     assert d.stage == Stage.REPLAY
     repeated = d.on_digit("1")
     assert keys(repeated) == ["repeat_ticket", "replay_options"]
-    assert "Green Glen Layout" in said(repeated) and "AS" not in said(repeated)
+    assert "Ratna Supermarket" in said(repeated) and "AS" not in said(repeated)
     ended = d.on_digit("2")
     assert ended[-1] == Hangup(Outcome.EMERGENCY)
 
@@ -149,11 +161,17 @@ def test_problem_first_then_place_unknown_to_the_list():
     d = Dialogue()
     a = d.on_utterance("paani nahi aa raha", U(Category.WATER), [])
     assert keys(a) == ["ask_location"]
-    a = d.on_utterance("hamari gali number 4", U(None), [])  # not in the landmark list
-    assert keys(a) == ["confirm"]  # water: no injury question
+    a = d.on_utterance("hamari gali number 4", U(None), [])  # not in the list, not on the map
+    assert keys(a) == ["ask_location"] and said(a) == place_clarify_prompt("hi-IN")
+    a = d.on_utterance("pata nahi", U(None), [])
+    assert keys(a) == ["ask_location"]  # one "I don't know": asked once more
+    a = d.on_utterance("mujhe nahi pata", U(None), [])
+    assert keys(a) == ["place_unclear", "confirm"]  # water: no injury question
+    assert said(a).startswith(place_unclear_text("hi-IN"))
     assert "जगह: hamari gali number 4" in said(a)
     body = d.complaint("s", "c", OK)
     assert body.landmark_id is None and body.landmark_text == "hamari gali number 4"
+    assert body.lat is None
     assert body.category == Category.WATER  # a place-only answer doesn't change the problem
 
 
@@ -185,9 +203,9 @@ def test_place_can_be_picked_by_voice_or_skipped_with_0():
 
     d = Dialogue()
     d.on_utterance("bus stand ke paas light kharab", U(Category.STREETLIGHT, "bus stand"), two)
-    a = d.on_digit("0")
-    assert keys(a) == ["confirm"] and d.draft.landmark is None
-    assert "जगह: bus stand" in said(a)
+    a = d.on_digit("0")  # none of these: asked for a more exact spot
+    assert keys(a) == ["ask_location"] and d.draft.landmark is None
+    assert d.draft.landmark_text == "bus stand"
 
 
 def test_area_is_read_back_as_an_area():
@@ -196,6 +214,10 @@ def test_area_is_read_back_as_an_area():
     a = d.on_utterance("koramangala mein naali band", understood, [M(40, "Koramangala", "area")])
     assert d.stage == Stage.LOCATION and "Koramangala" in said(a)
     a = d.on_utterance("80 feet road", U(), [])
+    assert keys(a) == ["ask_location"]  # a road is not yet a spot
+    d.on_utterance("pata nahi", U(), [])
+    a = d.on_utterance("pata nahi", U(), [])
+    assert keys(a) == ["place_unclear", "confirm"]
     assert "Koramangala, near 80 feet road" in said(a)
 
 
@@ -203,7 +225,7 @@ def test_place_correction_during_injury_answer_replaces_the_old_area():
     d = Dialogue(lang="en-IN")
     d.on_utterance("pothole in my area", U(Category.POTHOLE), [])
     d.on_utterance("Indiranagar", U(None, "Indiranagar"), [M(1, "Indiranagar", "area")])
-    d.on_utterance("near the metro", U(), [])
+    d.on_utterance("near the metro", U(), [], point=PP("Indiranagar Metro Station"))
     assert d.stage == Stage.INJURY
 
     text = "Yes, one person was injured. No, not Indiranagar; Bellandur bus stop."
@@ -211,6 +233,7 @@ def test_place_correction_during_injury_answer_replaces_the_old_area():
         text, U(injury=True, landmark="Bellandur"), [M(2, "Bellandur", "area")]
     )
     assert d.draft.landmark is not None and d.draft.landmark.name == "Bellandur"
+    assert d.draft.point is None  # the old spot went with the old place
     assert d.stage == Stage.LOCATION and keys(actions) == ["ask_location"]
 
 
@@ -620,17 +643,74 @@ def test_the_problem_is_never_asked_a_third_time():
     assert keys(a) == ["category_menu"] and d.stage == Stage.CATEGORY_MENU  # not a third time
 
 
-def test_the_place_asked_twice_without_an_answer_is_left_to_an_officer():
+def test_the_place_is_asked_up_to_six_times_then_left_to_an_officer():
     d = Dialogue(max_misses=99)
     d.start()
     a = d.on_utterance("paani nahi aa raha", U(Category.WATER))
     assert keys(a) == ["ask_location"]
-    a = d.on_utterance("mera naam Ravi hai", U(), place_ok=False)
-    assert keys(a) == ["not_understood"]  # asked twice
-    a = d.on_utterance("pata nahi", U(), place_ok=False)
-    assert keys(a) == ["confirm"] and d.place_skipped  # on to the read-back
-    assert P.no_place in said(a) or d.draft.landmark_text is None
+    for _ in range(MAX_PLACE_ASKS - 1):
+        assert d.stage == Stage.LOCATION
+        a = d.on_utterance("mera naam Ravi hai", U(), place_ok=False)  # not a place
+        assert keys(a) == ["not_understood"]
+    assert d.asked["location"] == MAX_PLACE_ASKS and d.misses == 0  # not the misses
+    a = d.on_utterance("hmm", U(), place_ok=False)
+    assert keys(a) == ["place_unclear", "confirm"] and d.place_skipped
+    assert d.callback is None  # still filed; an officer places it
+    assert P.no_place in said(a)
     assert d.complaint("s", "+91", Submit(needs_review=False)).landmark_id is None
+
+
+def test_place_details_never_hand_the_call_to_a_person():
+    """Six vague answers in a row are not "going round in circles"."""
+    d = Dialogue(lang="en-IN")
+    d.on_utterance("water leaking", U(Category.WATER))
+    vague = ["my street", "near my house", "the main road", "by the corner", "the old lane"]
+    for text in vague:
+        a = d.on_utterance(text, U(), [])
+        assert keys(a) == ["ask_location"] and d.callback is None
+    a = d.on_utterance("next to the park", U(), [])
+    assert keys(a) == ["place_unclear", "confirm"] and d.callback is None
+    assert d.draft.landmark_text == "; ".join([*vague, "next to the park"])
+
+
+def test_the_map_search_spot_ends_the_questions_and_is_filed():
+    d = Dialogue(lang="en-IN")
+    d.on_utterance("water pipe burst", U(Category.WATER))
+    a = d.on_utterance("Marathahalli", U(None, "Marathahalli"), [M(5, "Marathahalli", "area")])
+    assert keys(a) == ["ask_location"] and "Marathahalli" in said(a)
+    assert d.place_area() is not None and d.wants_exact_place()
+    spot = PP("Nagarjuna", 12.956, 77.701)
+    a = d.on_utterance("Nagarjuna restaurant", U(), [], point=spot)
+    assert keys(a) == ["confirm"] and "Nagarjuna" in said(a)
+    assert not d.wants_exact_place()
+    body = d.complaint("s", "c", OK)
+    assert (body.lat, body.lng, body.accuracy_m) == (12.956, 77.701, 100)
+    assert body.location_source == LocationSource.PLACE_SEARCH
+    assert body.landmark_id == 5  # the area, for its ward
+    assert body.landmark_text == (
+        "Marathahalli; Nagarjuna restaurant [map: Nagarjuna, Nagarjuna, Bellandur]"
+    )
+
+
+def test_a_known_landmark_needs_no_map_search():
+    d = Dialogue()
+    d.on_utterance(*WATER_AT_SONY)
+    assert d.exact_place and not d.wants_exact_place()
+    assert d.complaint("s", "c", OK).lat is None  # the landmark's own point is used
+
+
+def test_no_one_hurt_is_not_a_place_correction():
+    """AS-1029: "No, no one got hurt." was saved as the location."""
+    d = Dialogue(lang="en-IN")
+    d.on_utterance("pothole", U(Category.POTHOLE))
+    d.on_utterance("Silk Board junction", U(None, "Silk Board"), [M(3, "Silk Board Junction")])
+    assert d.stage == Stage.INJURY
+    text = "No, no one got hurt."
+    assert d.place_query(text, U(injury=False)) is None
+    a = d.on_utterance(text, U(injury=False), [])
+    assert keys(a) == ["confirm"]
+    assert d.draft.landmark is not None and d.draft.landmark.name == "Silk Board Junction"
+    assert d.draft.landmark_text == "Silk Board junction"  # their words, unchanged
 
 
 def test_the_injury_asked_twice_without_an_answer_is_left_unknown():
@@ -676,7 +756,7 @@ def test_the_keypad_menu_missed_twice_hands_the_call_to_a_person():
 
 def test_more_than_8_turns_hand_the_call_to_a_person():
     d = Dialogue(max_misses=99)
-    assert d.max_turns == 8
+    assert d.max_turns == 14  # room for six place questions
 
 
 def test_a_correction_gets_a_fresh_question():

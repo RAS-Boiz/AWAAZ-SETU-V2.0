@@ -4,6 +4,7 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     core_api_url: str = "http://localhost:8000"
     core_api_timeout_s: float = 3.0
+    place_search_extra_s: float = 2.0  # /geo/resolve with a map search (Ola Maps) may be slower
     core_api_service_token: str = ""  # CORE_API_SERVICE_TOKEN: lets the agent file complaints
     understand_timeout_s: float = 3.0  # /understand gives the LLM 0.8 s, then falls back itself
     speech_ai_url: str = "http://localhost:8200"

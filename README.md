@@ -160,12 +160,24 @@ else is kept with it ("in Bellandur, near the lake road") for the read-back and 
 the injury question ("no, not Koramangala, it's HSR Layout"), and the agent keeps that
 correction too.
 
-A call never goes round in circles. The problem, the place and the injury are each asked at
-most twice: then the problem goes to the keypad menu, and a missing place or injury answer is
-skipped (an officer places the complaint on the map). Three turns in a row that change
-nothing, more than 8 turns, or the keypad menu missed twice hand the call to a person: what
-the caller said is saved for an officer to review and a callback is logged ("our staff will
-call you within 30 minutes").
+The agent keeps asking about the place until it is an exact spot on the map: a landmark in
+the list, or a spot found by searching the map (Ola Maps Places) during the call. "Marathahalli"
+is only an area, so the caller is asked for a nearby shop, school, temple, bus stop or road;
+"Nagarjuna restaurant" is then searched near Marathahalli and, when found, ends the questions.
+A map result counts only when it is a specific place (not a locality or a whole road) inside
+Bengaluru, within 5 km of the area the caller named, and its name is in what the caller said.
+The place is asked at most 6 times, and the agent stops early after two "I don't know"
+answers; then it says "I am unable to find the exact spot on the map. Our officer will locate
+it." and finishes the complaint, which an officer places on the map. Every answer about the
+place, and what the map search found, is kept on the ticket for the officer. Set
+`OLA_MAPS_API_KEY` in `.env` (Core API) to turn the map search on; without it only the landmark
+list is used, and searches that fail or take over 1.5 s are skipped.
+
+A call never goes round in circles otherwise. The problem and the injury are each asked at most
+twice: then the problem goes to the keypad menu, and a missing injury answer is skipped. Three
+turns in a row that change nothing (answers about the place excepted), more than 14 turns, or
+the keypad menu missed twice hand the call to a person: what the caller said is saved for an
+officer to review and a callback is logged ("our staff will call you within 30 minutes").
 
 In an emergency (a fire, a fallen live wire, electrocution, a gas leak, a collapse, heavy
 bleeding, someone unconscious or not breathing) the agent tells the caller to call 112 and

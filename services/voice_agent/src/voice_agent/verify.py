@@ -7,7 +7,13 @@ later. Same runner interface as the intake Dialogue, so app.py drives both the s
 
 from dataclasses import dataclass
 
-from awaaz_contracts.models import LandmarkMatch, UnderstandResult, VerifyContext, VerifyResponse
+from awaaz_contracts.models import (
+    LandmarkMatch,
+    PlacePoint,
+    UnderstandResult,
+    VerifyContext,
+    VerifyResponse,
+)
 from voice_agent.dialogue import (
     Action,
     Answer,
@@ -67,6 +73,7 @@ class VerifyDialogue(Dialogue):
         understood: UnderstandResult | None = None,
         matches: list[LandmarkMatch] | None = None,
         place_ok: bool = True,
+        point: PlacePoint | None = None,
     ) -> list[Action]:
         if self.stage in (Stage.SUBMITTING, Stage.DONE):
             return []
