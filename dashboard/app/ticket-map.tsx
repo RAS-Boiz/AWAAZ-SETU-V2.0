@@ -15,6 +15,7 @@ export type TicketLocation = {
   lat?: number | null;
   lng?: number | null;
   location_source?: "gps" | "map_pin" | "geocoded" | "none";
+  location_accuracy_m?: number | null;
   ward?: WardIdentity | null;
   suggested_wards?: WardIdentity[];
   priority?: "critical" | "high" | "normal";
@@ -109,6 +110,9 @@ export default function TicketMap({
           radius: 9, color: "#fff", weight: 3, fillColor: "#0f766e", fillOpacity: 1,
         }).addTo(instance)
       : null;
+    if (selectedPoint) {
+      instance.setView([selectedPoint.lat, selectedPoint.lng], Math.max(instance.getZoom(), 16));
+    }
     return () => { pinMarker.current?.remove(); pinMarker.current = null; };
   }, [selectedPoint]);
 
@@ -146,6 +150,10 @@ export default function TicketMap({
           ticket.reporter_count && ticket.reporter_count > 1 ? `${ticket.reporter_count} reports` : null,
           ticket.place_text,
           ticket.location_source === "geocoded" ? "Approximate area" : null,
+          ticket.location_source === "map_pin" ? "Citizen map pin" : null,
+          ticket.location_source === "gps" && ticket.location_accuracy_m != null
+            ? `GPS ±${Math.round(ticket.location_accuracy_m)} m`
+            : null,
           wardStatusLabel(ticket.ward, ticket.suggested_wards),
         ].filter(Boolean).join(" · ");
         entry.append(title, details);
@@ -181,10 +189,15 @@ export default function TicketMap({
         const points = [...locations.values()].map(({ point }) => point);
         instance.fitBounds(points, { padding: [32, 32], maxZoom: 15 });
       }
-      else instance.setView(bengaluru, 12);
+      else if (selectedPoint) {
+        instance.setView(
+          [selectedPoint.lat, selectedPoint.lng],
+          Math.max(instance.getZoom(), 16),
+        );
+      } else instance.setView(bengaluru, 12);
       previousPoints.current = pointKey;
     }
-  }, [tickets, linkTickets]);
+  }, [tickets, linkTickets, selectedPoint]);
 
   return (
     <section aria-label="Ticket map">

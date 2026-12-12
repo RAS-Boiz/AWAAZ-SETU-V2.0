@@ -62,7 +62,13 @@ export default function ComplaintLocation({
         <>
           <p className="mb-2 text-sm font-medium text-slate-800">{wardStatusLabel(ticket.ward, ticket.suggested_wards)}</p>
           <p className="mb-3 text-sm text-slate-600">
-            {ticket.location_source === "geocoded" ? "Approximate area" : "Attached device location"}
+            {ticket.location_source === "geocoded"
+              ? `Approximate area${ticket.location_accuracy_m != null ? ` (about ${Math.round(ticket.location_accuracy_m / 100) * 100} m radius)` : ""}`
+              : ticket.location_source === "map_pin"
+                ? "Citizen selected map pin"
+                : ticket.location_source === "gps"
+                  ? `Device GPS${ticket.location_accuracy_m != null ? ` (±${Math.round(ticket.location_accuracy_m)} m)` : ""}`
+                  : "Location source unavailable"}
             {ticket.place_text && ` · ${ticket.place_text}`}
           </p>
           <TicketMap tickets={[ticket]} compact />

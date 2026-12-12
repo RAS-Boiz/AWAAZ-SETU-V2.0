@@ -299,6 +299,18 @@ def which_wrong(text: str) -> str | None:
     return None
 
 
+def has_place_correction(text: str) -> bool:
+    """The speaker rejected one location and supplied another in the same utterance."""
+    folded = text.casefold()
+    return any(
+        marker in folded
+        for marker in (
+            "not ", "isn't", "isnt", "no,", "no it is", "no it was", "actually",
+            "instead", "galat jagah", "nahi,", "nahin,", "गलत जगह", "नहीं,",
+        )
+    )
+
+
 # ---------------------------------------------------------------- the machine
 @dataclass
 class Draft:
@@ -308,6 +320,8 @@ class Draft:
     ambulance_requested: bool | None = None
     landmark_text: str | None = None  # the caller's words for the place
     landmark: LandmarkMatch | None = None  # the resolved place, if any
+    landmark_detail: str | None = None  # a road, junction or building within a broad area
+    location_detail_asked: bool = False
     summary_en: str = ""
     transcripts: list[str] = field(default_factory=list)
     filed_summary: str = ""
@@ -355,6 +369,8 @@ class Dialogue:
         """The complaint so far, in English, for the AI that words the next line."""
         d = self.draft
         place = d.landmark.name if d.landmark else d.landmark_text
+        if d.landmark_detail and place:
+            place = f"{place}, near {d.landmark_detail}"
         return {
             "problem": prompts(ENGLISH).categories[d.category] if d.category else None,
             "summary": d.summary_en or None,
@@ -367,10 +383,9 @@ class Dialogue:
         if self.stage == Stage.PICK_PLACE:
             return text
         if self.stage in (Stage.ISSUE, Stage.LOCATION, Stage.INJURY):
-            if understood is not None and understood.landmark_text:
-                return understood.landmark_text
-            if self.stage == Stage.LOCATION:
-                return text
+            # Search the full utterance, not only the LLM's extracted place field. The alias
+            # matcher can find a contained bus stop or locality the model omitted.
+            return text
         return None
 
     def snapshot(self) -> dict[str, Any]:
@@ -451,6 +466,8 @@ class Dialogue:
             d.category,
             d.landmark_text,
             d.landmark.landmark_id if d.landmark else None,
+            d.landmark_detail,
+            d.location_detail_asked,
             d.injury,
             tuple(m.landmark_id for m in self.choices),
             self.place_skipped,
@@ -526,6 +543,11 @@ class Dialogue:
             return self._next()
 
         if self.stage == Stage.INJURY:
+            # Callers often correct the place while answering the injury question. Resolve
+            # and keep that correction instead of discarding it because this turn was about
+            # injury. The full utterance was sent through /geo/resolve above.
+            if understood is not None and understood.landmark_text:
+                self._take_place(text, understood, matches)
             answer = understood.injury if understood is not None else None
             if answer is None:
                 answer = yes_no(text)
@@ -690,12 +712,42 @@ class Dialogue:
     ) -> bool:
         d = self.draft
         named = understood.landmark_text if understood is not None else None
-        place = named or (text if self.stage == Stage.LOCATION and place_ok else None)
+        place = named or (
+            text if self.stage == Stage.LOCATION and place_ok else text if matches else None
+        )
         if not place:
             return False
+        if self.stage == Stage.LOCATION and d.landmark is not None and d.landmark.kind == "area":
+            folded = re.sub(r"[^\w\s]", "", text.casefold()).strip()
+            if folded in {
+                "dont know", "do not know", "no idea", "only this area", "only the area",
+                "not sure", "pata nahi", "nahi pata", "maloom nahi", "mujhe nahi pata",
+            }:
+                d.landmark_detail = None
+                return True
+            d.landmark_text = f"{d.landmark_text or d.landmark.name}, {text}"
+            if len(matches) > 1:
+                self.choices = matches[:MAX_CHOICES]
+                d.landmark_detail = text
+                return True
+            exact = next((match for match in matches if match.kind == "landmark"), None)
+            if exact is not None:
+                d.landmark = exact
+                d.landmark_detail = None
+            elif len(matches) == 1 and matches[0].name != d.landmark.name:
+                # A more specific named locality (for example Green Glen Layout inside
+                # Bellandur) is still an area, but its point is a better map approximation.
+                d.landmark = matches[0]
+                d.landmark_text = matches[0].name if has_place_correction(text) else text
+                d.landmark_detail = None
+            else:
+                d.landmark_detail = text
+            return True
         d.landmark_text, d.landmark = place, None
         if len(matches) == 1:
             d.landmark = matches[0]
+            if has_place_correction(text):
+                d.landmark_text = matches[0].name
         elif len(matches) > 1:
             self.choices = matches[:MAX_CHOICES]
         return True
@@ -760,6 +812,7 @@ class Dialogue:
 
     def _choose(self, match: LandmarkMatch) -> list[Action]:
         self.draft.landmark, self.choices = match, []
+        self.draft.landmark_detail = None
         return self._next()
 
     def _next(self) -> list[Action]:
@@ -783,6 +836,24 @@ class Dialogue:
             self.stage = Stage.LOCATION
             self._count(Stage.LOCATION)
             return [self._ask("ask_location", self.p.ASK_LOCATION)]
+        if d.landmark is not None and d.landmark.kind == "area" and not d.location_detail_asked:
+            # A neighbourhood centre orients the map, but is too broad for a ward decision.
+            # Give the caller one concise chance to name a road, junction or building.
+            d.location_detail_asked = True
+            self._count(Stage.LOCATION)
+            return [
+                Say(
+                    "ask_location",
+                    self.p.ASK_LOCATION,
+                    ai=AiLine(
+                        "ask_location",
+                        f"{self.p.ASK_LOCATION} The area is {d.landmark.name}. Ask for a nearby "
+                        "road, junction, building, or bus stop. If they only know the area, "
+                        "keep the map point approximate.",
+                        need="location",
+                    ),
+                )
+            ]
         if d.category in INJURY_RELEVANT and d.injury is None and not self.injury_skipped:
             if self._asked_enough(Stage.INJURY):
                 self.injury_skipped = True  # left unknown
@@ -882,6 +953,7 @@ class Dialogue:
         self.choices = []
         if part == "place":
             d.landmark_text, d.landmark = None, None
+            d.landmark_detail, d.location_detail_asked = None, False
             self.stage, self.place_skipped = Stage.LOCATION, False
             self.asked[Stage.LOCATION.value] = 1  # a fresh question, asked once now
             return [self._ask("fix_location", self.p.FIX_LOCATION)]
@@ -902,7 +974,10 @@ class Dialogue:
         d, p = self.draft, self.p
         if d.landmark is not None:
             words = p.in_area if d.landmark.kind == "area" else p.near
-            return words.format(name=d.landmark.name)
+            name = d.landmark.name
+            if d.landmark_detail:
+                name = f"{name}, near {d.landmark_detail}"
+            return words.format(name=name)
         return p.place_said.format(text=d.landmark_text) if d.landmark_text else p.no_place
 
     def _readback(self) -> str:
