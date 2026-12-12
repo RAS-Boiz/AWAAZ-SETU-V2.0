@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/teaser.jpg" alt="Awaaz Setu: a citizen speaks a complaint about a burst water pipe in Hindi into their phone's microphone, and the complaint appears as a ticket on the officer dashboard map" width="100%">
+  <img src="docs/images/teaser.jpg" alt="Awaaz Setu: a citizen describes a burst water pipe in Hindi on their phone, and officers see tickets on a map of Bengaluru's wards, such as AS-1003, garbage at KR Market with 11 reports, high priority, routed to Solid Waste Management" width="100%">
 </p>
 
 # Awaaz Setu · आवाज़ सेतु
@@ -153,6 +153,13 @@ instead of read back as the location. If the AI is slow (over 2.5 s), fails, ram
 answers in the wrong language, the agent says the fixed line from `lang.py`. Set
 `AI_REPLIES=false` to use only the fixed lines.
 
+When the caller names only an area, such as Bellandur, the agent asks once for a nearby road,
+junction, building or bus stop there; "I only know the area" is accepted. A known landmark in
+the answer, or a smaller area inside it such as Green Glen Layout, replaces the area. Anything
+else is kept with it ("in Bellandur, near the lake road") for the read-back and for the officer. Callers often correct the place while answering
+the injury question ("no, not Koramangala, it's HSR Layout"), and the agent keeps that
+correction too.
+
 A call never goes round in circles. The problem, the place and the injury are each asked at
 most twice: then the problem goes to the keypad menu, and a missing place or injury answer is
 skipped (an officer places the complaint on the map). Three turns in a row that change
@@ -220,10 +227,23 @@ When several places match about as well, the caller picks one on the keypad. A l
 the ticket an exact point. An area gives only an approximate one. A ticket without an exact
 point goes to the **Needs a place** queue on the dashboard.
 
-For complaints with no point of their own, the Temporal worker also looks the spoken place up in
-a small offline list of Bengaluru areas, such as Koramangala, Whitefield or Silk Board, and
-stores an approximate point. A landmark followed by its area also works, for example "bus stop
-near Koramangala". Set `GEOCODER_PROVIDER=disabled` in `.env` to turn this off.
+Each stored point records how precise it is: the device's own GPS accuracy, about 200 m for a
+landmark, and about 1,500 m for an area. The citizen page and the map say which kind of point
+they show: a device GPS fix (with its accuracy), the citizen's map pin, or an approximate area.
+
+For complaints with no point of their own, the Temporal worker also looks the spoken place up and
+stores an approximate point. On a ticket that still needs a place, that point also replaces the
+rough area centre used at intake; it never moves a GPS fix, a map pin or an officer's
+correction. `GEOCODER_PROVIDER` in `.env` chooses how:
+
+- `bengaluru` (default): a small offline list of Bengaluru areas, such as Koramangala,
+  Whitefield or Silk Board. A landmark followed by its area also works, for example "bus stop
+  near Koramangala". Every result counts as about 1,500 m.
+- `nominatim`: OpenStreetMap search, limited to Bengaluru, one request a second, each answer
+  cached for a day. Street-level results count as about 200 m. Set `GEOCODER_USER_AGENT` to name
+  the operator and a contact (the worker won't start without it). The public endpoint
+  (`GEOCODER_NOMINATIM_URL`) suits a small pilot, not heavy use.
+- `disabled`: no lookup.
 
 Officers fix a ticket's place on its page, with a map pin or by choosing a landmark. The
 caller's words then become a new spelling for that landmark, so the next caller who says them
