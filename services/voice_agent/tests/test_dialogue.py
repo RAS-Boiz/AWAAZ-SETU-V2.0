@@ -121,6 +121,8 @@ def test_injury_asks_about_ambulance_and_records_the_answer_without_claiming_dis
         U(Category.POTHOLE, "Green Glen Layout, Bellandur", injury=True),
         [M(12, "Green Glen Layout", "area")],
     )
+    assert d.stage == Stage.LOCATION and keys(actions) == ["ask_location"]
+    actions = d.on_utterance("near the main road", U(), [])
     assert d.stage == Stage.AMBULANCE and keys(actions) == ["ask_ambulance"]
     assert "cannot dispatch an ambulance" in said(actions)
     assert "hospital" not in said(actions) and "alerted" not in said(actions)
@@ -192,7 +194,24 @@ def test_area_is_read_back_as_an_area():
     d = Dialogue()
     understood = U(Category.DRAIN, "koramangala", injury=False)
     a = d.on_utterance("koramangala mein naali band", understood, [M(40, "Koramangala", "area")])
-    assert "Koramangala इलाके में" in said(a)
+    assert d.stage == Stage.LOCATION and "Koramangala" in said(a)
+    a = d.on_utterance("80 feet road", U(), [])
+    assert "Koramangala, near 80 feet road" in said(a)
+
+
+def test_place_correction_during_injury_answer_replaces_the_old_area():
+    d = Dialogue(lang="en-IN")
+    d.on_utterance("pothole in my area", U(Category.POTHOLE), [])
+    d.on_utterance("Indiranagar", U(None, "Indiranagar"), [M(1, "Indiranagar", "area")])
+    d.on_utterance("near the metro", U(), [])
+    assert d.stage == Stage.INJURY
+
+    text = "Yes, one person was injured. No, not Indiranagar; Bellandur bus stop."
+    actions = d.on_utterance(
+        text, U(injury=True, landmark="Bellandur"), [M(2, "Bellandur", "area")]
+    )
+    assert d.draft.landmark is not None and d.draft.landmark.name == "Bellandur"
+    assert d.stage == Stage.LOCATION and keys(actions) == ["ask_location"]
 
 
 def test_spoken_yes_files():

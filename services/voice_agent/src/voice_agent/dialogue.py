@@ -48,6 +48,7 @@ from voice_agent.lang import (
     LANGUAGE_NAMES,
     LANGUAGES,
     Prompts,
+    location_detail_prompt,
     prompts,
     supported,
 )
@@ -393,10 +394,15 @@ class Dialogue:
         """The words to look up in the landmark list, if this utterance may name a place."""
         if self.stage == Stage.PICK_PLACE:
             return text
-        if self.stage in (Stage.ISSUE, Stage.LOCATION, Stage.INJURY):
-            # Search the full utterance, not only the LLM's extracted place field. The alias
-            # matcher can find a contained bus stop or locality the model omitted.
+        if self.stage == Stage.ISSUE:
+            return understood.landmark_text if understood is not None else None
+        if self.stage == Stage.LOCATION:
+            # Search the full location answer, not only the LLM's extracted place field. The
+            # alias matcher can find a contained bus stop or locality the model omitted.
             return text
+        if self.stage == Stage.INJURY and understood is not None:
+            if understood.landmark_text or has_place_correction(text):
+                return text
         return None
 
     def snapshot(self) -> dict[str, Any]:
@@ -557,7 +563,7 @@ class Dialogue:
             # Callers often correct the place while answering the injury question. Resolve
             # and keep that correction instead of discarding it because this turn was about
             # injury. The full utterance was sent through /geo/resolve above.
-            if understood is not None and understood.landmark_text:
+            if understood is not None and (understood.landmark_text or has_place_correction(text)):
                 self._take_place(text, understood, matches)
             answer = understood.injury if understood is not None else None
             if answer is None:
@@ -724,7 +730,11 @@ class Dialogue:
         d = self.draft
         named = understood.landmark_text if understood is not None else None
         place = named or (
-            text if self.stage == Stage.LOCATION and place_ok else text if matches else None
+            text
+            if self.stage == Stage.LOCATION and place_ok
+            else text
+            if matches or has_place_correction(text)
+            else None
         )
         if not place:
             return False
@@ -762,6 +772,8 @@ class Dialogue:
             else:
                 d.landmark_detail = text
             return True
+        if self.stage in (Stage.ISSUE, Stage.INJURY) and d.landmark is not None:
+            d.landmark_detail, d.location_detail_asked = None, False
         d.landmark_text, d.landmark = place, None
         if len(matches) == 1:
             d.landmark = matches[0]
@@ -859,16 +871,17 @@ class Dialogue:
             # A neighbourhood centre orients the map, but is too broad for a ward decision.
             # Give the caller one concise chance to name a road, junction or building.
             d.location_detail_asked = True
+            self.stage = Stage.LOCATION
             self._count(Stage.LOCATION)
+            area = d.landmark.name
             return [
                 Say(
                     "ask_location",
-                    self.p.ASK_LOCATION,
+                    location_detail_prompt(self.lang, area),
                     ai=AiLine(
                         "ask_location",
-                        f"{self.p.ASK_LOCATION} The area is {d.landmark.name}. Ask for a nearby "
-                        "road, junction, building, or bus stop. If they only know the area, "
-                        "keep the map point approximate.",
+                        f"Ask for a nearby road, junction, building, or bus stop in {area}. "
+                        "If they only know the area, accept it and keep the map point approximate.",
                         need="location",
                     ),
                 )
