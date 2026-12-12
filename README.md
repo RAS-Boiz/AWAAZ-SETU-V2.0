@@ -14,17 +14,27 @@ confirms. Officers see every ticket as it arrives, in a table and on a map.
 
 - **Eight languages on the web:** हिन्दी, English, తెలుగు, தமிழ், বাংলা, मराठी, ಕನ್ನಡ, മലയാളം. The page can detect
   the language from the citizen's first answer.
-- **Phone calls** through Exotel or Vobiz, with a keypad confirmation (press 1 to register,
-  2 to cancel).
+- **Phone calls in five languages** (ಕನ್ನಡ, हिन्दी, English, தமிழ், తెలుగు) through Exotel or Vobiz,
+  with a read-back and a keypad confirmation (press 1 to register). A **missed call** costs the
+  caller nothing: we call them back with the same conversation.
 - **Nothing is filed without confirmation.** An LLM can suggest wording, but the code keeps
-  the yes/no check before a ticket is created.
-- **Map locations** from the citizen's device, or approximate points for spoken Bengaluru areas.
+  the yes/no check before a ticket is created. The exceptions are flagged: an emergency is
+  filed at once (the caller is told to call 112), and a call the agent cannot finish is saved
+  for an officer to review.
+- **Routed, grouped and prioritised.** Each complaint gets a category, a department and a
+  deadline. Reports of the same problem nearby join one ticket, and injuries, emergencies and
+  many reporters raise its priority.
+- **Citizens confirm the fix.** An officer resolves a ticket with a photo. Everyone who reported
+  it then gets a call asking whether it is really fixed, and a "no" reopens it.
+- **Map locations and wards** from the citizen's device or a map pin, a named Bengaluru landmark
+  or area, or an officer's pin. Tickets are assigned to one of Bengaluru's 369 GBA wards.
 - **Sign-in where it matters.** Officers sign in with email and password. Citizens need no
   account, but verify their mobile number with an SMS code before a web complaint is filed.
 
-> **Status: early prototype.** Every part of the system is connected end to end, but most
-> modules are still simple: keyword categories, a fixed phone language, and no real SMS provider.
-> See [Roadmap](#roadmap).
+> **Status: Bengaluru pilot prototype.** Intake, understanding, routing, grouping and the
+> ticket lifecycle work end to end. There is no real SMS provider, WhatsApp channel or live
+> dashboard push yet, and phone-provider webhooks are not signature-checked. See
+> [Roadmap](#roadmap).
 
 ## Screenshots
 
@@ -43,26 +53,30 @@ confirms. Officers see every ticket as it arrives, in a table and on a map.
 ```
  Citizen ── phone call ──► Exotel / Vobiz ──► Core API: GET /telephony/stream-url (Exotel)
                                      │                 or /telephony/vobiz/answer (Vobiz)
-                                     └── WebSocket audio ──► voice agent ──► speech_ai (/transcribe)
-                                                               │ keypad 1 = confirm
+                                     └── WebSocket audio ──► voice agent ──► speech_ai (/transcribe,
+                                                               │                        /speak/pcm, /phone/reply)
+                                                               │         ──► Core API (/understand, /geo/resolve)
+                                                               │ keypad 1 or "yes" = confirm
  Citizen ── web page /citizen ──► speech_ai (/transcribe, /dialogue, /speak)
                 │ "yes" + SMS code = confirm                   │
                 └──────────────► POST /complaints ◄────────────┘   (Idempotency-Key)
 
- Core API, one transaction: ticket + complaint + outbox row + idempotency key
+ Core API, one transaction: department + deadline, join a nearby open ticket or open one,
+   priority; ticket + complaint + history + outbox row + idempotency key
  outbox relay ──► Redis Streams ──► workflow-starter ──► Temporal TicketLifecycle (ticket-<id>)
                                                           └─ geocodes the spoken place
- Officer dashboard (/) polls GET /tickets every 3 s
+ Officer dashboard (/) polls GET /tickets every 3 s; officers change statuses on the ticket page
+ notifier ──► outbound Vobiz calls: "is it fixed?" after a resolve, and missed-call callbacks
 ```
 
 | Path | What it is |
 |---|---|
-| `contracts/` | Pydantic models, the event envelope and Bengaluru place names, shared by every service |
-| `services/core_api/` | FastAPI modular monolith (`auth`, `complaints`, `telephony`, `tickets`), Alembic migrations, outbox relay, officer admin CLI |
+| `contracts/` | Pydantic models (tickets, statuses and their allowed transitions, callbacks, notifications), the event envelope and Bengaluru place names, shared by every service |
+| `services/core_api/` | FastAPI modular monolith: `auth`, `officers`, `complaints`, `understanding`, `routing`, `geo`, `tickets`, `lifecycle`, `notifications`, `missed_calls`, `callbacks`, `recordings`, `citizens`, `telephony`. Alembic migrations, outbox relay, notifier, officer admin CLI, ward import |
 | `services/workers/` | Temporal worker and Redis Streams consumer (`workflow-starter`); ticket lifecycle and geocoding |
-| `services/voice_agent/` | Exotel and Vobiz WebSocket protocols, silence-based utterance buffering, keypad-confirmed intake, spoken prompts, fake callers |
-| `services/speech_ai/` | Speech API: transcription (Sarvam Saaras or local faster-whisper), dialogue suggestions and speech output (Sarvam) |
-| `dashboard/` | Next.js 15: officer dashboard (`/`), citizen voice reporting (`/citizen`), server-side speech proxy (`/api/shared-speech`) |
+| `services/voice_agent/` | Exotel and Vobiz WebSocket protocols, turn-taking with barge-in, the call as a state machine (`dialogue.py`), verify calls (`verify.py`), every spoken line (`lang.py`), fake callers |
+| `services/speech_ai/` | Speech API: transcription (Sarvam Saaras or local faster-whisper), wording of the agent's lines (Sarvam chat: `/dialogue` for the web, `/phone/reply` and `/phone/is-place` for calls) and speech output (Sarvam Bulbul; `/speak/pcm` for calls) |
+| `dashboard/` | Next.js 15: officer dashboard (`/`), ticket page (`/tickets/[id]`), callbacks queue (`/callbacks`), team and wards (`/team`), citizen voice reporting (`/citizen`), server-side speech proxy (`/api/shared-speech`) |
 | `infra/` | Postgres image (PostGIS + pgvector), staging Caddyfile, Terraform for the staging server |
 | `deploy/` | Single-server production overlay behind Caddy ([deploy/README.md](deploy/README.md)) |
 | `docs/` | Architecture notes, e.g. [Layer 4 provider ports](docs/architecture/layer-4-provider-ports.md) |
@@ -86,7 +100,9 @@ docker compose up -d --build     # whole stack; add DASHBOARD_PORT=3001 if 3000 
 | http://localhost:8233 | Temporal UI |
 
 The first transcription downloads the faster-whisper model (`base` by default) into the
-`whisper_models` Docker volume, so it needs internet access and takes longer.
+`whisper_models` Docker volume, so it needs internet access and takes longer. The Core API
+also downloads a multilingual embedding model (about 240 MB) when it starts. Until that has
+loaded, new complaints are not grouped with existing tickets.
 
 ### Settings files
 
@@ -140,6 +156,13 @@ nothing, more than 8 turns, or the keypad menu missed twice hand the call to a p
 the caller said is saved for an officer to review and a callback is logged ("our staff will
 call you within 30 minutes").
 
+In an emergency (a fire, a fallen live wire, electrocution, a gas leak, a collapse, heavy
+bleeding, someone unconscious or not breathing) the agent tells the caller to call 112 and
+files the complaint at once as critical, without a read-back. Whenever someone was hurt, the
+agent asks whether to note that ambulance help is needed (1 yes, 2 no), and says that Awaaz
+Setu cannot send one itself. A yes makes the complaint an emergency. After a complaint is
+filed, the caller can press 1 to hear it and the ticket number again, or 2 to finish.
+
 Call recordings, which officers play on the ticket page, have both sides of the call: the
 caller and the agent, mixed on the call's own clock. A prompt the caller interrupted is cut where
 they started talking, as they heard it. Recordings made before this change have the caller only.
@@ -150,7 +173,8 @@ Citizens with no call balance can give a missed call: we reject it before it is 
 it costs them nothing, and call them back with the same complaint conversation. To set it up,
 point a Vobiz number's application answer URL at `https://<api host>/telephony/vobiz/missed`
 (POST). That endpoint always answers `<Hangup reason="busy"/>`, which Vobiz documents as
-rejecting the call without billing it, and queues a callback. The notifier places it from
+rejecting the call without billing it, and queues a callback. The
+[notifier](#ticket-lifecycle-and-verify-calls) places it from
 `VOBIZ_FROM_NUMBER` between 07:00 and 22:00 India time (a late-night missed call is returned at
 07:00), tries twice, 5 minutes apart, and gives up after that. Ringing again while a callback is
 queued adds nothing; a number that answered a callback in the last 10 minutes, or that gave 5
@@ -182,12 +206,109 @@ session ID, skipping `/telephony/stream-url`.
 
 ### Locations on the map
 
-A device location attached on the web page is used as is. Otherwise the Temporal worker matches
-the spoken place against a small offline list of Bengaluru areas, such as Indiranagar,
-Koramangala, HSR Layout, Whitefield or Silk Board, and stores an approximate point. A
-landmark followed by its area also works, for example "bus stop near Koramangala". Unmatched
-places stay in the ticket table without a map point. Set `GEOCODER_PROVIDER=disabled` in `.env`
-to turn this off.
+On the web page the citizen can attach their device location or drop a pin on the map. Either
+is used as is. On a call, the Core API (`/understand`, `/geo/resolve`) matches the caller's
+words against the Bengaluru places in
+[landmarks_bengaluru.csv](services/core_api/src/core_api/modules/geo/landmarks_bengaluru.csv):
+44 landmarks such as Cubbon Park or MG Road Metro Station, and 12 areas such as Indiranagar or
+HSR Layout, each with spellings in Roman and Devanagari script. Close misspellings still match.
+When several places match about as well, the caller picks one on the keypad. A landmark gives
+the ticket an exact point. An area gives only an approximate one. A ticket without an exact
+point goes to the **Needs a place** queue on the dashboard.
+
+For complaints with no point of their own, the Temporal worker also looks the spoken place up in
+a small offline list of Bengaluru areas, such as Koramangala, Whitefield or Silk Board, and
+stores an approximate point. A landmark followed by its area also works, for example "bus stop
+near Koramangala". Set `GEOCODER_PROVIDER=disabled` in `.env` to turn this off.
+
+Officers fix a ticket's place on its page, with a map pin or by choosing a landmark. The
+caller's words then become a new spelling for that landmark, so the next caller who says them
+is matched.
+
+## After a complaint is filed
+
+### Understanding
+
+`POST /understand` turns what a caller said into a category (pothole, water, garbage,
+streetlight, drain or other), whether anyone was hurt, whether it is an emergency, the place
+words and a one-line English summary. Emergency words such as fire, a live wire or a gas leak
+give an answer at once. Otherwise three methods run side by side: Sarvam chat extraction (strict
+JSON, given 0.8 s, only when the Core API has a `SARVAM_API_KEY`), a multilingual embedding
+classifier, and keyword lists in Roman Hindi, Devanagari and English. A category is accepted
+when two methods agree, or from keywords alone when the embeddings don't clearly disagree;
+otherwise the agent asks again. The phone agent calls it on every turn. The web page still picks
+the category in the browser from keywords. The tests check it against 50 Hindi examples in
+`services/core_api/tests/golden/understand_hi.jsonl`.
+
+### Routing, grouping and priority
+
+Every complaint goes to a department with a deadline, shorter when someone was hurt:
+
+| Category | Department | Deadline | If someone was hurt |
+|---|---|---|---|
+| pothole | Roads | 7 days | 2 days |
+| water | Water Supply (BWSSB) | 3 days | 1 day |
+| garbage | Solid Waste Management | 2 days | 1 day |
+| streetlight | Electrical | 5 days | 2 days |
+| drain | Storm Water Drains | 7 days | 2 days |
+| other | Grievance Cell | 10 days | 3 days |
+
+The Core API adds these rules to the `routing_rules` table at start-up when they are missing,
+and never overwrites them, so they can be edited there, also per ward. They are a starting point
+that needs the city's sign-off.
+
+A complaint with an exact place (a device location, a map pin or a named landmark) joins an
+open ticket, instead of opening a new one, when that ticket has the same category, lies within
+150 m (300 m for water), was opened in the last 30 days, and means much the same thing
+(embedding similarity of 0.6 or more). `GROUP_RADIUS_M`, `GROUP_RADIUS_WATER_M`, `GROUP_DAYS`
+and `GROUP_SIMILARITY` change these. A lock per category means two identical complaints at the
+same moment cannot open two tickets. Each ticket counts its reporters, and its priority follows:
+
+- **critical:** an emergency, or an injury with 20 or more reporters
+- **high:** an injury, or 10 or more reporters
+- **normal:** everything else
+
+### On the officer dashboard
+
+The ticket table and map show each ticket's priority, injury and emergency flags, department and
+deadline (red once overdue), and sort by urgency, number of reporters or date. Map pins grow with
+the number of reporters, and critical and high tickets are ringed. **Needs a place** lists the
+tickets without an exact place. A ticket's own page shows what each caller said (numbers
+masked) and plays call recordings through signed links that last 5 minutes. On that page an
+officer fixes the ticket's place and ward, changes its status and reads its history.
+**Callbacks** lists the calls the agent handed to a person, oldest first, each due 30 minutes
+after the call. An officer marks each one done.
+
+### Ticket lifecycle and verify calls
+
+Officers change a ticket's status on its page and pick a preset reason each time, such as "crew
+assigned", "material awaited" or "duplicate". "Other" needs a written note.
+
+| From | Can become |
+|---|---|
+| new | acknowledged, in progress, rejected |
+| acknowledged | in progress, rejected |
+| in progress | resolved |
+| resolved | closed, reopened |
+| reopened | in progress, resolved |
+| closed | reopened |
+
+Resolving needs a photo of the fixed problem. Every change, and who made it, is kept in the
+ticket's history.
+
+When a ticket is resolved, every citizen who reported it gets a call in the language they
+reported in, asking whether it is really fixed: 1 or yes, 2 or no. The first "no" reopens the
+ticket at once. Once every call has ended, the ticket closes if at least one citizen said yes
+and nobody said no. If nobody answered, the officer decides. Calls go out between 09:00 and
+20:00 India time, with up to 3 attempts 30 minutes apart (`NOTIFY_*`), and never to
+do-not-contact citizens.
+
+The notifier (`python -m core_api.notifier`) places these calls, and the missed-call callbacks,
+through Vobiz: set `OUTBOUND_PROVIDER=vobiz`, `VOBIZ_AUTH_ID`, `VOBIZ_AUTH_TOKEN` and
+`VOBIZ_FROM_NUMBER`. With the default `OUTBOUND_PROVIDER=fake` it only logs the calls. It needs
+`CITIZEN_DATA_KEY`, which encrypts citizens' phone numbers: without it, complaints carry no
+citizen record and nobody is called. Staging runs the notifier. The local stack doesn't run it or
+set `CITIZEN_DATA_KEY`, so no verify calls are queued locally.
 
 ## Accounts and sign-in
 
@@ -260,10 +381,14 @@ note. Turn it off anywhere real people use the service, because it lets anyone v
 
 ### Sarvam (optional)
 
-Add `SARVAM_API_KEY` to `.env` and restart Compose. The web page then uses Saaras v4 for
-transcription, Sarvam-105B Conversations to suggest the agent's wording, and Bulbul v4 Flash for
-the agent's voice. Saaras runs once per utterance, not as streaming partials, and is not yet
-connected to phone calls.
+Add `SARVAM_API_KEY` to `.env` and restart Compose. speech_ai then uses Saaras v4 for
+transcription, on the web page and on calls; Sarvam-105B Conversations to word the agent's lines
+(`/dialogue` on the web, `/phone/reply` and `/phone/is-place` on calls); and Bulbul v4 Flash for
+the agent's voice. Saaras runs once per utterance, not as streaming partials.
+
+The Core API uses the same key for the LLM step of [`/understand`](#understanding). The local
+Compose file passes the key to speech_ai only, so locally `/understand` uses the embedding
+classifier and keywords. Staging passes it to every service.
 
 ### Shared speech service for teammates
 
@@ -317,9 +442,12 @@ origin, for example `["https://awaaz.example.in"]`. Keep `SARVAM_API_KEY` server
    parameter names they record, and confirm the audio format (8 kHz, 16-bit mono PCM assumed)
    and the silence threshold.
 
-The spoken prompts in `services/voice_agent/src/voice_agent/assets/` (`welcome`, `confirm`,
-`filed`, `cancelled`, plus the `greeting` tone) are 8 kHz 16-bit mono PCM placeholders in English.
-Re-record them with `powershell -File services/voice_agent/scripts/make_prompts.ps1`, or convert a
+The agent's lines are spoken by Bulbul through speech_ai `/speak/pcm`, at 8 kHz. If speech
+synthesis fails on a Hindi call, the agent plays a recorded clip from
+`services/voice_agent/src/voice_agent/assets/` instead (`welcome`, `confirm`, `filed`,
+`cancelled`, plus the `greeting` tone). A question with no clip is skipped, and the silence rules
+ask it again. The clips are 8 kHz 16-bit mono PCM placeholders in English. Re-record them with
+`powershell -File services/voice_agent/scripts/make_prompts.ps1`, or convert a
 recording:
 `ffmpeg -i confirm.mp3 -ar 8000 -ac 1 -f s16le services/voice_agent/src/voice_agent/assets/confirm.raw`
 
@@ -336,7 +464,9 @@ cd dashboard && pnpm install && pnpm lint && pnpm typecheck && pnpm build
 
 `make test` and `make lint` wrap the Python commands. CI
 ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs both the Python and dashboard checks
-on every pull request. `services/speech_ai` has no tests yet and is not type-checked.
+on every pull request, after applying the migrations. The `/understand` and grouping tests load
+the real embedding model (about 240 MB) on their first run; CI caches it. `services/speech_ai`
+has tests but is not type-checked yet.
 
 ## Deployment
 
@@ -346,20 +476,26 @@ on every pull request. `services/speech_ai` has no tests yet and is not type-che
   with the team token. CI builds images to GHCR and deploys on every push to `main`, once the
   `STAGING_HOST` and `API_HOST` repository variables and the `STAGING_SSH_KEY` secret are set.
   Set `WHISPER_MODEL` in the server's `/opt/awaaz/.env` to change the speech model. That file
-  also needs `CORE_API_SERVICE_TOKEN` and `SESSION_COOKIE_SECURE=true` (see `.env.example`).
+  also needs `CORE_API_SERVICE_TOKEN` and `SESSION_COOKIE_SECURE=true` (see `.env.example`), and
+  `CITIZEN_DATA_KEY`, `VOBIZ_AUTH_ID`, `VOBIZ_AUTH_TOKEN` and `VOBIZ_FROM_NUMBER` for the
+  `notifier` service's outbound calls.
   Create officers with `docker compose -f compose.staging.yml exec core_api python -m core_api.manage create-officer …`.
 - **Single server.** [deploy/README.md](deploy/README.md) runs the same stack behind Caddy with
-  automatic HTTPS.
+  automatic HTTPS. It does not run the notifier yet.
 
 Neither deployment has per-IP rate limiting or a real SMS provider yet, and phone-provider
 webhooks are not signature-checked. Add them before opening the service to the public.
 
 ## Roadmap
 
-| Week | Module | Starts from |
-|---|---|---|
-| 2 | M2 voice agent: Pipecat, Silero VAD, Sarvam STT/TTS on calls | `voice_agent/app.py` `media` branch |
-| 3–4 | M4 understanding, M5 geo | new `core_api/modules/understanding`, `geo`; replaces the keyword category in `voice_agent/intake.py` |
-| 5–6 | M6 grouping (PostGIS + pgvector, locks), M7 lifecycle signals and timers | `complaints/api.py`, `workflows/ticket_lifecycle.py` |
-| 5 | M9 live dashboard (WebSocket fan-out) | `dashboard/app/page.tsx` polling |
-| 7–8 | M1 missed calls, M3 WhatsApp, M8 notifications | `telephony/api.py`, new consumers and activities |
+| Module | Where it stands |
+|---|---|
+| M1 missed calls | Done: rejected unanswered and called back; one number can take both missed and answered calls |
+| M2 voice agent | Done without Pipecat or Silero VAD: silence-based turn-taking with barge-in, Sarvam speech in and out, AI-worded lines |
+| M3 WhatsApp | Not started |
+| M4 understanding | Done for calls (`/understand`). The web page still picks the category from keywords in the browser |
+| M5 geo | Done: landmark matching, GBA wards, and officers' fixes that teach new spellings |
+| M6 grouping | Done: PostGIS + pgvector, a lock per category |
+| M7 lifecycle | Statuses, history and resolution photos done. Deadline timers and escalation not yet: the Temporal workflow only geocodes (`workflows/ticket_lifecycle.py`) |
+| M8 notifications | "Is it fixed?" calls done. Progress updates to citizens and a real SMS provider not yet |
+| M9 live dashboard | Not started: the dashboard polls every 3 s (`dashboard/app/page.tsx`) |
