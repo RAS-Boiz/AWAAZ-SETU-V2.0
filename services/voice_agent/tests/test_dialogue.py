@@ -29,6 +29,7 @@ from voice_agent.dialogue import (
     within_words,
     yes_no,
 )
+from voice_agent.lang import EN, in_script
 
 NOW = datetime(2026, 12, 11, 10, 0, tzinfo=UTC)
 OK = Submit(needs_review=False)
@@ -474,3 +475,61 @@ def test_snapshot_is_plain_json():
     snap = json.loads(json.dumps(d.snapshot()))
     assert snap["stage"] == "confirm" and snap["draft"]["category"] == "water"
     assert snap["draft"]["landmark"]["landmark_id"] == SONY.landmark_id
+
+
+# ---------------------------------------------------------------- lines the AI may word
+def test_questions_and_the_read_back_carry_ai_hints():
+    d = Dialogue()
+    d.start()
+    (ask,) = d.on_utterance("sadak mein gaddha", U(Category.POTHOLE))
+    assert isinstance(ask, Say) and ask.ai is not None
+    assert ask.ai.purpose == "ask_location" and ask.ai.question == P.ASK_LOCATION
+    (ask,) = d.on_utterance("Sony World", U(landmark="Sony World"), [SONY])
+    assert ask.ai is not None and ask.ai.purpose == "ask_injury"
+    (confirm,) = d.on_utterance("nahi", U(injury=False))
+    assert confirm.ai is not None and confirm.ai.purpose == "confirm"
+    assert confirm.ai.tail == P.CONFIRM_KEYS + P.CHANGE
+    assert confirm.text == confirm.ai.question + confirm.ai.tail
+    assert d.known() == {
+        "problem": EN.categories[Category.POTHOLE],
+        "summary": "summary",
+        "place": "Sony World Signal",
+        "injured": False,
+    }
+
+
+def test_keypad_lines_are_never_ai_worded():
+    d = Dialogue()
+    d.start()
+    d.on_utterance("hmm", U())
+    (menu,) = d.on_utterance("hmm", U())  # second miss: the keypad menu
+    assert d.stage == Stage.CATEGORY_MENU and menu.ai is None
+
+
+def test_an_answer_judged_not_a_place_is_asked_again():
+    d = Dialogue()
+    d.start()
+    d.on_utterance("sadak mein gaddha", U(Category.POTHOLE))
+    (again,) = d.on_utterance("mera naam Ravi hai", U(), place_ok=False)
+    assert d.stage == Stage.LOCATION and d.draft.landmark_text is None
+    assert again.key == "not_understood" and again.ai is not None
+    assert again.ai.purpose == "not_understood"
+    d.on_utterance("5th cross ke paas", U())  # place_ok defaults to True: taken as the place
+    assert d.draft.landmark_text == "5th cross ke paas"
+
+
+@pytest.mark.parametrize(
+    ("text", "lang", "ok"),
+    [
+        ("यह गड्ढा कहाँ है? Sony World के पास?", "hi-IN", True),
+        ("ಸೋನಿ ವರ್ಲ್ಡ್ ಸಿಗ್ನಲ್ ಬಳಿ ಗುಂಡಿ ಇದೆ.", "kn-IN", True),
+        ("नमस्ते रवि जी, समस्या कहाँ है?", "kn-IN", False),  # Hindi on a Kannada call
+        ("சோனி வேர்ல்ட் சிக்னல் அருகே", "ta-IN", True),
+        ("సోనీ వరల్డ్ సిగ్నల్ దగ్గర", "te-IN", True),
+        ("Where exactly is the pothole?", "en-IN", True),
+        ("समस्या कहाँ है?", "en-IN", False),
+        ("123 ?", "hi-IN", False),
+    ],
+)
+def test_ai_lines_must_be_in_the_call_language(text, lang, ok):
+    assert in_script(text, lang) is ok

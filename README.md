@@ -122,6 +122,17 @@ and the landmark list work the same for every language. Every line the agent say
 `voice_agent/lang.py`. "Is it fixed?" calls use the language the citizen reported in. Set
 `LANGUAGE_MENU=false` to skip the menu and answer in Hindi.
 
+The script decides what happens on a call; an AI model (Sarvam chat, through speech_ai
+`/phone/reply`) words what the caller hears. The questions, the "sorry, I didn't catch that"
+lines and the read-back respond to what the caller just said, in their language, much like
+the web page. Keypad instructions, ticket numbers, the language menu and the emergency line
+are always the fixed lines, and nothing is filed without a "1" or a clear yes. When the answer
+to "where is it?" is neither a known place nor contains place words, the AI checks whether it
+is a place at all (`/phone/is-place`); "my name is Ravi" or "I don't know" is asked again
+instead of read back as the location. If the AI is slow (over 2.5 s), fails, rambles or
+answers in the wrong language, the agent says the fixed line from `lang.py`. Set
+`AI_REPLIES=false` to use only the fixed lines.
+
 Try the protocol without a telephony account:
 
 ```bash

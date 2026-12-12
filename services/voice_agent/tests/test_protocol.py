@@ -27,6 +27,7 @@ from voice_agent import app as agent
 from voice_agent import fake_vobiz, services
 from voice_agent.dialogue import P, callback_text
 from voice_agent.fake_exotel import fake_call
+from voice_agent.lang import EN
 
 SONY = LandmarkMatch(
     landmark_id=9, name="Sony World Signal", ward_id="w", lat=12.93, lng=77.62, score=97
@@ -153,6 +154,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
         monkeypatch.setattr(services, name, fn)
     monkeypatch.setattr(agent.settings, "no_input_ms", 1500)
     monkeypatch.setattr(agent.settings, "language_menu", False)  # see the language tests
+    monkeypatch.setattr(agent.settings, "ai_replies", False)  # see the AI wording tests
     return f
 
 
@@ -510,3 +512,118 @@ async def test_caller_can_say_the_language(server, fakes, monkeypatch):
         await until(lambda: len(fakes.spoken) == 6)
     assert fakes.spoken[5].startswith("Hello, welcome to Awaaz Setu")
     assert fakes.spoken_langs[5] == "en-IN"
+
+
+# ---------------------------------------------------------------- AI wording (speech_ai)
+@pytest.fixture
+def ai(fakes, monkeypatch) -> dict[str, Any]:
+    """The AI on: /phone/reply answers from `lines` (in order), /phone/is-place from `places`."""
+    state: dict[str, Any] = {"lines": [], "asked": [], "places": [], "checked": []}
+
+    async def reply(purpose, question, lang, caller_said="", known=None) -> str:
+        state["asked"].append((purpose, caller_said, known))
+        line = state["lines"].pop(0) if state["lines"] else None
+        if isinstance(line, Exception):
+            raise line
+        return line or ""
+
+    async def is_place(text: str) -> bool:
+        state["checked"].append(text)
+        return state["places"].pop(0)
+
+    monkeypatch.setattr(services, "reply", reply)
+    monkeypatch.setattr(services, "is_place", is_place)
+    monkeypatch.setattr(agent.settings, "ai_replies", True)
+    return state
+
+
+async def test_ai_words_the_read_back_and_the_keypad_line_stays(server, fakes, ai):
+    fakes.heard += ["Sony World signal ke paas paani nahi aa raha"]
+    fakes.understood += [U(Category.WATER, "Sony World signal")]
+    fakes.places += [[SONY]]
+    ai["lines"] += ["तो आप सोनी वर्ल्ड सिग्नल के पास पानी न आने की शिकायत कर रहे हैं।"]
+    async with websockets.connect(url(server, "ai1", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: fakes.spoken == [P.GREETING])  # the greeting is never AI-worded
+        await phone.audio(quiet(300))
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 2)
+    purpose, caller_said, known = ai["asked"][0]
+    assert purpose == "confirm" and "paani" in caller_said
+    assert (
+        known["problem"] == EN.categories[Category.WATER] and known["place"] == "Sony World Signal"
+    )
+    assert fakes.spoken[1].startswith("तो आप सोनी वर्ल्ड सिग्नल")
+    assert fakes.spoken[1].endswith(P.CONFIRM_KEYS + P.CHANGE)  # pressing 1 still files
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        RuntimeError("speech_ai down"),
+        "",
+        "ನೀವು ನೀರಿನ ಸಮಸ್ಯೆ ವರದಿ ಮಾಡುತ್ತಿದ್ದೀರಿ.",  # Kannada on a Hindi call
+        "बहुत " * 200,  # a ramble
+        "क्या आप सोनी वर्ल्ड के पास पानी की शिकायत कर रहे हैं?",  # a read-back must not ask
+    ],
+)
+async def test_without_a_usable_ai_line_the_script_is_said(server, fakes, ai, line):
+    fakes.heard += ["Sony World signal ke paas paani nahi aa raha"]
+    fakes.understood += [U(Category.WATER, "Sony World signal")]
+    fakes.places += [[SONY]]
+    ai["lines"] += [line]
+    async with websockets.connect(url(server, "ai2", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: fakes.spoken == [P.GREETING])
+        await phone.audio(quiet(300))
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 2)
+    assert "Sony World Signal के पास" in fakes.spoken[1]  # the fixed read-back
+    assert fakes.spoken[1].endswith(P.CONFIRM_KEYS + P.CHANGE)
+
+
+async def test_an_answer_that_is_not_a_place_is_asked_again(server, fakes, ai):
+    fakes.heard += ["sadak mein bada gaddha hai", "mera naam Ravi hai", "Sony World signal"]
+    fakes.understood += [U(Category.POTHOLE), U(), U(landmark="Sony World signal")]
+    fakes.places += [[], [SONY]]  # no place in "mera naam Ravi hai"; then Sony World
+    ai["places"] += [False]
+    ai["lines"] += [
+        "अरे, यह तो खतरनाक है। यह गड्ढा कहाँ है?",
+        "धन्यवाद रवि जी। गड्ढा कहाँ है, पास का कोई सिग्नल या मंदिर बताइए?",
+        "क्या किसी को चोट लगी? हाँ या ना बोलिए।",
+    ]
+    async with websockets.connect(url(server, "ai3", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: fakes.spoken == [P.GREETING])
+        await phone.audio(quiet(300))
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 2)  # where is it?
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 3)  # "my name is Ravi": asked again
+        assert ai["checked"] == ["mera naam Ravi hai"]
+        assert ai["asked"][1][:2] == ("not_understood", "mera naam Ravi hai")
+        assert fakes.spoken[2].startswith("धन्यवाद रवि जी")
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 4)  # a real place: on to the injury question
+    assert ai["checked"] == ["mera naam Ravi hai"]  # a known place needs no check
+    assert ai["asked"][2][0] == "ask_injury"
+
+
+async def test_when_the_place_check_fails_the_answer_is_taken(server, fakes, ai):
+    fakes.heard += ["sadak mein bada gaddha hai", "5th cross ke paas"]
+    fakes.understood += [U(Category.POTHOLE), U()]
+    ai["places"] += []  # is_place raises IndexError: the check is unavailable
+
+    async with websockets.connect(url(server, "ai4", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: fakes.spoken == [P.GREETING])
+        await phone.audio(quiet(300))
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 2)
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 3)
+    assert fakes.spoken[2] == P.ASK_INJURY  # no AI lines given: the script's question

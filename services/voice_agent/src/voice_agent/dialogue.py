@@ -38,6 +38,7 @@ from awaaz_contracts.models import (
     VerifyResponse,
 )
 from voice_agent.lang import (
+    ENGLISH,
     HI,
     HINDI,
     LANGUAGE_MENU,
@@ -92,10 +93,21 @@ class Outcome(StrEnum):
 
 
 @dataclass(frozen=True)
+class AiLine:
+    """This line may be worded by the AI (speech_ai /phone/reply) from what the caller just
+    said. `Say.text` stays the fallback; `tail` (keypad instructions) is always said as is."""
+
+    purpose: str  # ask_issue, ask_location, ask_injury, not_understood, confirm, fix_*
+    question: str  # the script's line without the tail: the meaning to keep
+    tail: str = ""
+
+
+@dataclass(frozen=True)
 class Say:
     key: str  # prompt name: for logs and to pick a recorded clip if speech synthesis fails
     text: str
     lang: str | None = None  # None: the call's language
+    ai: AiLine | None = None
 
 
 @dataclass(frozen=True)
@@ -323,6 +335,17 @@ class Dialogue:
             "injury": d.injury,
         }
 
+    def known(self) -> dict[str, str | bool | None]:
+        """The complaint so far, in English, for the AI that words the next line."""
+        d = self.draft
+        place = d.landmark.name if d.landmark else d.landmark_text
+        return {
+            "problem": prompts(ENGLISH).categories[d.category] if d.category else None,
+            "summary": d.summary_en or None,
+            "place": place,
+            "injured": d.injury,
+        }
+
     def place_query(self, text: str, understood: UnderstandResult | None) -> str | None:
         """The words to look up in the landmark list, if this utterance may name a place."""
         if self.stage == Stage.PICK_PLACE:
@@ -380,7 +403,10 @@ class Dialogue:
         text: str,
         understood: UnderstandResult | None = None,
         matches: list[LandmarkMatch] | None = None,
+        place_ok: bool = True,
     ) -> list[Action]:
+        """`place_ok=False`: the AI judged that this answer to "where is it?" is not a place
+        ("my name is Ravi", "I don't know"), so it is asked again instead of read back."""
         text = " ".join(text.split())
         if self.stage == Stage.LANGUAGE:
             return self.on_language(text)
@@ -447,7 +473,7 @@ class Dialogue:
         # ISSUE or LOCATION
         if understood is None:
             return self._missed()
-        return self._absorb(text, understood, matches)
+        return self._absorb(text, understood, matches, place_ok)
 
     def on_core_down(self, text: str) -> list[Action]:
         """/understand failed even after "ek second" and a retry: hand the call to a person."""
@@ -540,7 +566,11 @@ class Dialogue:
 
     # -- internals
     def _absorb(
-        self, text: str, understood: UnderstandResult, matches: list[LandmarkMatch]
+        self,
+        text: str,
+        understood: UnderstandResult,
+        matches: list[LandmarkMatch],
+        place_ok: bool = True,
     ) -> list[Action]:
         d = self.draft
         learned = False
@@ -557,18 +587,22 @@ class Dialogue:
             d.summary_en = understood.summary_en or d.summary_en
         if understood.injury is not None and d.injury is None:
             d.injury, learned = understood.injury, True
-        if self._take_place(text, understood, matches):
+        if self._take_place(text, understood, matches, place_ok):
             learned = True
         if not learned:
             return self._missed()
         return self._next()
 
     def _take_place(
-        self, text: str, understood: UnderstandResult | None, matches: list[LandmarkMatch]
+        self,
+        text: str,
+        understood: UnderstandResult | None,
+        matches: list[LandmarkMatch],
+        place_ok: bool = True,
     ) -> bool:
         d = self.draft
         named = understood.landmark_text if understood is not None else None
-        place = named or (text if self.stage == Stage.LOCATION else None)
+        place = named or (text if self.stage == Stage.LOCATION and place_ok else None)
         if not place:
             return False
         d.landmark_text, d.landmark = place, None
@@ -615,18 +649,23 @@ class Dialogue:
             if self.stage == Stage.CATEGORY_MENU:
                 return [Say("category_menu", self.p.CATEGORY_MENU)]
             self.stage = Stage.ISSUE
-            return [Say("ask_issue", self.p.ASK_ISSUE)]
+            return [self._ask("ask_issue", self.p.ASK_ISSUE)]
         if self.choices:
             self.stage = Stage.PICK_PLACE
             return [Say("pick_place", self._choices_text())]
         if d.landmark is None and d.landmark_text is None:
             self.stage = Stage.LOCATION
-            return [Say("ask_location", self.p.ASK_LOCATION)]
+            return [self._ask("ask_location", self.p.ASK_LOCATION)]
         if d.category in INJURY_RELEVANT and d.injury is None:
             self.stage = Stage.INJURY
-            return [Say("ask_injury", self.p.ASK_INJURY)]
+            return [self._ask("ask_injury", self.p.ASK_INJURY)]
         self.stage = Stage.CONFIRM
-        return [Say("confirm", self._readback())]
+        tail = self.p.CONFIRM_KEYS + self.p.CHANGE
+        summary = self._readback()[: -len(tail)]
+        return [Say("confirm", summary + tail, ai=AiLine("confirm", summary, tail))]
+
+    def _ask(self, key: str, text: str) -> Say:
+        return Say(key, text, ai=AiLine(key, text))
 
     def _question(self) -> str:
         """The current question again (after silence or a miss)."""
@@ -645,15 +684,18 @@ class Dialogue:
         if self.misses >= self.max_misses:
             return self._human(CallbackReason.NOT_UNDERSTOOD)
         if self.stage == Stage.CONFIRM:  # a short reminder, not the whole read-back again
-            return [
-                Say("confirm_again", self.p.NOT_UNDERSTOOD + self.p.CONFIRM_AGAIN + self.p.CHANGE)
-            ]
+            tail = self.p.CONFIRM_AGAIN + self.p.CHANGE
+            ai = AiLine("not_understood", self.p.NOT_UNDERSTOOD + self.p.CONFIRM_AGAIN, tail)
+            return [Say("confirm_again", self.p.NOT_UNDERSTOOD + tail, ai=ai)]
         if self.stage == Stage.ISSUE:
             self.issue_misses += 1
             if self.issue_misses >= ISSUE_MISSES_BEFORE_MENU:
                 self.stage = Stage.CATEGORY_MENU
                 return [Say("category_menu", self.p.NOT_UNDERSTOOD + self.p.CATEGORY_MENU)]
-        return [Say("not_understood", self.p.NOT_UNDERSTOOD + self._question())]
+        text = self.p.NOT_UNDERSTOOD + self._question()
+        if self.stage in (Stage.ISSUE, Stage.LOCATION, Stage.INJURY):  # no keypad options
+            return [Say("not_understood", text, ai=AiLine("not_understood", text))]
+        return [Say("not_understood", text)]
 
     def _human(self, reason: CallbackReason) -> list[Action]:
         """Hand the call to a person: save what we have for review and log a callback."""
@@ -681,10 +723,10 @@ class Dialogue:
         if part == "place":
             d.landmark_text, d.landmark = None, None
             self.stage = Stage.LOCATION
-            return [Say("fix_location", self.p.FIX_LOCATION)]
+            return [self._ask("fix_location", self.p.FIX_LOCATION)]
         d.category, d.summary_en, d.injury = None, "", None
         self.stage = Stage.ISSUE
-        return [Say("fix_issue", self.p.FIX_ISSUE)]
+        return [self._ask("fix_issue", self.p.FIX_ISSUE)]
 
     def _cancel(self) -> list[Action]:
         return self._end(Outcome.CANCELLED, self.p.CANCELLED, key="cancelled")
