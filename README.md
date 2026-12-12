@@ -133,6 +133,13 @@ instead of read back as the location. If the AI is slow (over 2.5 s), fails, ram
 answers in the wrong language, the agent says the fixed line from `lang.py`. Set
 `AI_REPLIES=false` to use only the fixed lines.
 
+A call never goes round in circles. The problem, the place and the injury are each asked at
+most twice: then the problem goes to the keypad menu, and a missing place or injury answer is
+skipped (an officer places the complaint on the map). Three turns in a row that change
+nothing, more than 8 turns, or the keypad menu missed twice hand the call to a person: what
+the caller said is saved for an officer to review and a callback is logged ("our staff will
+call you within 30 minutes").
+
 Try the protocol without a telephony account:
 
 ```bash

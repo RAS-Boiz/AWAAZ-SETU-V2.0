@@ -520,7 +520,7 @@ def ai(fakes, monkeypatch) -> dict[str, Any]:
     """The AI on: /phone/reply answers from `lines` (in order), /phone/is-place from `places`."""
     state: dict[str, Any] = {"lines": [], "asked": [], "places": [], "checked": []}
 
-    async def reply(purpose, question, lang, caller_said="", known=None) -> str:
+    async def reply(purpose, question, lang, caller_said="", known=None, need="") -> str:
         state["asked"].append((purpose, caller_said, known))
         line = state["lines"].pop(0) if state["lines"] else None
         if isinstance(line, Exception):

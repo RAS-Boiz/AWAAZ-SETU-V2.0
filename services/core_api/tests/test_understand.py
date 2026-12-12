@@ -14,8 +14,10 @@ import pytest
 
 from awaaz_contracts.models import Category
 from core_api.modules.understanding import llm
+from core_api.modules.understanding.keywords import category_hits
 from core_api.modules.understanding.service import pick_category
 from core_api.settings import settings
+from core_api.text import tokens
 
 pytestmark = pytest.mark.usefixtures("staff")
 
@@ -186,3 +188,23 @@ async def test_phone_number_never_sent_to_llm(client, sarvam):
     sarvam["set"](handler)
     await _understand(client, "gaddha hai", {"caller_phone": "+919876543210"})
     assert seen and b"9876543210" not in seen[0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Water has accumulated due to rain in the area where I am staying.",
+        "There is heavy water flooding and water stagnation in the area.",
+        "There is water flooding in my area and water is stagnated.",
+        "Because water has accumulated here, three people have been injured.",
+        "बारिश का पानी सड़क पर भर गया है",
+    ],
+)
+def test_standing_rainwater_is_a_drain_problem_not_water_supply(text):
+    # Staging, 2026-12-12: the LLM said drain, keywords said water supply, so the caller was
+    # asked "what is the problem?" again and again.
+    assert category_hits(tokens(text)).keys() == {Category.DRAIN}
+
+
+def test_water_supply_is_still_water():
+    assert category_hits(tokens("paani nahi aa raha hai")).keys() == {Category.WATER}

@@ -32,7 +32,13 @@ CATEGORY_WORDS: dict[Category, tuple[str, ...]] = {
     ),
     Category.DRAIN: (
         "nali", "naali", "naala", "nala", "drain", "drainage", "gutter", "gatar", "sewer",
-        "sewage", "manhole", "chamber", "water logging", "waterlogging",
+        "sewage", "manhole", "chamber", "water logging", "waterlogging", "waterlogged",
+        # Standing rainwater is the drain department's (Kannada, Tamil and Telugu callers
+        # reach us translated to English: "water has accumulated", "flooding").
+        "flood", "floods", "flooded", "flooding", "stagnant", "stagnation", "stagnated",
+        "rainwater", "rain water", "standing water", "water accumulated", "water has accumulated",
+        "water is accumulated", "accumulated water", "water collected", "water has collected",
+        "pani bhara", "baarish ka pani", "barish ka pani", "पानी भर", "पानी जमा", "बारिश का पानी",
         "pani bhar", "pani jama", "jal bharav", "ganda pani", "chokeup", "choke", "block nali",
         "नाली", "नाला", "गटर", "मैनहोल", "सीवर", "जलभराव",
     ),
