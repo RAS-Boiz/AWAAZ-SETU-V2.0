@@ -109,6 +109,39 @@ async def speak(text: str, lang: str = HINDI) -> bytes:
     return pcm
 
 
+async def reply(
+    purpose: str,
+    question: str,
+    lang: str,
+    caller_said: str = "",
+    known: dict[str, str | bool | None] | None = None,
+    need: str = "",
+) -> str:
+    """The next line worded by the AI; the caller falls back to the script's line on error."""
+    async with _speech(settings.ai_timeout_s) as c:
+        r = await c.post(
+            "/phone/reply",
+            json={
+                "language": lang,
+                "purpose": purpose,
+                "question": question,
+                "caller_said": caller_said[:1000],
+                "known": known or {},
+                "need": need,
+            },
+        )
+        r.raise_for_status()
+        return str(r.json().get("reply", "")).strip()
+
+
+async def is_place(text: str) -> bool:
+    """Does this answer to "where is it?" name a place? Raises when the AI can't say."""
+    async with _speech(settings.ai_timeout_s) as c:
+        r = await c.post("/phone/is-place", json={"text": text[:1000]})
+        r.raise_for_status()
+        return bool(r.json()["is_place"])
+
+
 async def understand(
     text: str, collected: dict[str, object], lang: str = HINDI
 ) -> UnderstandResult:

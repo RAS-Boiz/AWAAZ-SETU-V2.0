@@ -66,6 +66,7 @@ class VerifyDialogue(Dialogue):
         text: str,
         understood: UnderstandResult | None = None,
         matches: list[LandmarkMatch] | None = None,
+        place_ok: bool = True,
     ) -> list[Action]:
         if self.stage in (Stage.SUBMITTING, Stage.DONE):
             return []
