@@ -107,10 +107,39 @@ def test_happy_path_pothole_with_landmark_files_on_keypad_1():
     assert body.transcript == text and body.lang == "hi-IN"
     assert body.callback_reason is None and not body.needs_review
     a = d.on_submitted(created(), now=NOW)
-    assert keys(a) == ["filed", "Hangup"] and a[-1] == Hangup(Outcome.FILED)
+    assert keys(a) == ["filed", "replay_options"] and d.stage == Stage.REPLAY
     assert "ए एस, एक शून्य शून्य पाँच" in said(a)
     assert "सड़क विभाग" in said(a) and "7 दिन के अंदर" in said(a)  # department + deadline
     assert d.outcome == Outcome.FILED
+
+
+def test_injury_asks_about_ambulance_and_records_the_answer_without_claiming_dispatch():
+    d = Dialogue(lang="en-IN")
+    actions = d.on_utterance(
+        "pothole near Green Glen Layout, Bellandur; five people injured",
+        U(Category.POTHOLE, "Green Glen Layout, Bellandur", injury=True),
+        [M(12, "Green Glen Layout", "area")],
+    )
+    assert d.stage == Stage.AMBULANCE and keys(actions) == ["ask_ambulance"]
+    assert "cannot dispatch an ambulance" in said(actions)
+    assert "hospital" not in said(actions) and "alerted" not in said(actions)
+
+    actions = d.on_digit("1")
+    assert actions == [Submit(needs_review=False)]
+    assert d.draft.emergency and d.draft.ambulance_requested is True
+    body = d.complaint("s", "c", actions[0])
+    assert "five people injured" in body.transcript
+    assert "Ambulance assistance requested: yes" in body.transcript
+    assert body.emergency and body.injury
+
+    actions = d.on_submitted(created("AS-1099"))
+    assert keys(actions) == ["filed", "replay_options"]
+    assert d.stage == Stage.REPLAY
+    repeated = d.on_digit("1")
+    assert keys(repeated) == ["repeat_ticket", "replay_options"]
+    assert "Green Glen Layout" in said(repeated) and "AS" not in said(repeated)
+    ended = d.on_digit("2")
+    assert ended[-1] == Hangup(Outcome.EMERGENCY)
 
 
 def test_problem_first_then_place_unknown_to_the_list():
@@ -205,11 +234,12 @@ def test_one_word_answer_after_being_asked_again_is_taken():
 
 
 def test_injury_from_words_or_keypad():
-    d = Dialogue()
+    d = Dialogue(lang="en-IN")
     d.on_utterance("gaddha hai sony world ke paas", U(Category.POTHOLE, "sony world"), [SONY])
     assert keys(d.on_utterance("pata nahi", U())) == ["not_understood"]  # neither yes nor no
     a = d.on_utterance("haan ek aadmi gir gaya", U(injury=True))
-    assert keys(a) == ["confirm"] and "किसी को चोट लगी है" in said(a)
+    assert keys(a) == ["ask_ambulance"] and "cannot dispatch an ambulance" in said(a)
+    assert d.stage == Stage.AMBULANCE
     assert d.complaint("s", "c", OK).injury is True
 
 
@@ -343,7 +373,7 @@ def test_which_wrong(text, expected):
 
 
 # ---------------------------------------------------------------- 2. emergency
-def test_emergency_says_112_files_critical_at_once_and_ends():
+def test_emergency_says_112_and_files_critical_at_once():
     d = Dialogue()
     a = d.on_utterance("bijli ka taar gir gaya hai current aa raha hai", U(None, emergency=True))
     assert a == [Say("emergency", P.EMERGENCY), OK]  # no questions first
@@ -351,7 +381,7 @@ def test_emergency_says_112_files_critical_at_once_and_ends():
     body = d.complaint("s", "c", a[-1])
     assert body.emergency and body.category == Category.OTHER and body.landmark_id is None
     a = d.on_submitted(created("AS-1020"))
-    assert a[-1] == Hangup(Outcome.EMERGENCY) and "112" in said(a)
+    assert keys(a) == ["filed", "replay_options"] and "112" in said(a)
 
 
 def test_emergency_keeps_the_place_it_heard():

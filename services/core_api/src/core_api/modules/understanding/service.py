@@ -116,11 +116,16 @@ async def understand(db: AsyncSession, req: UnderstandRequest) -> UnderstandResu
     collected = req.collected or {}
 
     if kw.is_emergency(toks):
+        # The emergency fast path skips the LLM. Still resolve the entire utterance so a
+        # place spoken in the same sentence is not thrown away (for example, a serious injury
+        # report that also names Green Glen Layout, Bellandur).
+        matches = await resolve(db, text, settings.city_id)
+        landmark = matches[0].name if matches else extract_landmark_words(text)
         result = UnderstandResult(
-            category=None,
+            category=_keyword_category(kw.category_hits(toks)),
             injury=kw.injury(toks),
             emergency=True,
-            landmark_text=extract_landmark_words(text),
+            landmark_text=landmark,
             summary_en=f"EMERGENCY: {text[:200]}",
             confidence=1.0,
             method="keywords",
@@ -146,8 +151,22 @@ async def understand(db: AsyncSession, req: UnderstandRequest) -> UnderstandResu
         injury = True
 
     landmark = (extraction.landmark_text if extraction else None) or extract_landmark_words(text)
-    if landmark is None and await resolve(db, text, settings.city_id):
-        landmark = text  # a known place is named somewhere in the sentence
+    # Resolve against the complete utterance as well as the model's extracted place. This
+    # recovers a specific layout when the model only returns its parent locality, and also
+    # handles one-line answers with no explicit "near" cue.
+    full_matches = await resolve(db, text, settings.city_id)
+    place_matches = await resolve(db, landmark, settings.city_id) if landmark else []
+    if full_matches and (
+        not place_matches
+        or full_matches[0].score > place_matches[0].score
+        or (
+            full_matches[0].score == place_matches[0].score
+            and len(full_matches[0].name) > len(place_matches[0].name)
+        )
+    ):
+        landmark = full_matches[0].name
+    elif landmark is None and full_matches:
+        landmark = full_matches[0].name
     emergency = bool(extraction and extraction.emergency)
 
     known = category or collected.get("category")
