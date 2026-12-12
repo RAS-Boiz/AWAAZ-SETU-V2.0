@@ -34,7 +34,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from awaaz_contracts.models import CallMode, LandmarkMatch, TelephonyProvider, UnderstandResult
 from voice_agent import services
-from voice_agent.audio import BYTES_PER_MS, Segmenter, duration_ms
+from voice_agent.audio import BYTES_PER_MS, Segmenter, at_ms, duration_ms, mix, place
 from voice_agent.dialogue import (
     CALLBACK_INTRO,
     Action,
@@ -219,7 +219,8 @@ class Call:
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     play_end_ms: float = 0.0  # stream time when the audio we sent finishes playing
     listen_from_ms: float | None = None  # waiting for the caller since; None = busy
-    recording: bytearray = field(default_factory=bytearray)
+    recording: bytearray = field(default_factory=bytearray)  # the caller, on stream time
+    agent_track: bytearray = field(default_factory=bytearray)  # what we played, on stream time
     heard_speech: bool = False
     timed_out: bool = False
     last_heard: str = ""  # what the caller said this turn: the AI words its reply to it
@@ -235,13 +236,16 @@ class Call:
     async def play(self, audio: bytes) -> None:
         chunk = chunk_size(self.provider)
         audio = pad_to_chunk(audio, chunk)
-        self.play_end_ms = max(self.seg.clock_ms, self.play_end_ms) + duration_ms(audio)
+        starts_ms = max(self.seg.clock_ms, self.play_end_ms)  # after what is still playing
+        place(self.agent_track, at_ms(starts_ms), audio, settings.recording_max_bytes)
+        self.play_end_ms = starts_ms + duration_ms(audio)
         for i in range(0, len(audio), chunk):
             await self.send(media_message(self.stream_sid, audio[i : i + chunk], self.provider))
 
     async def interrupt(self, why: str) -> None:
         if self.playing:
             self.play_end_ms = self.seg.clock_ms
+            del self.agent_track[at_ms(self.seg.clock_ms) :]  # the rest was never heard
             await self.send(clear_message(self.stream_sid, self.provider))
             log.info("barge-in: session=%s by=%s stage=%s", self.session, why, self.dialogue.stage)
 
@@ -646,7 +650,10 @@ async def media_stream(
         )
         if call.heard_speech and d.draft.transcripts:
             try:
-                await services.upload_recording(session, bytes(call.recording))
+                # Both sides, so an officer can follow the conversation. Mixing a long call
+                # takes a moment: off the event loop, so other calls don't stutter.
+                both = await asyncio.to_thread(mix, bytes(call.recording), bytes(call.agent_track))
+                await services.upload_recording(session, both)
                 log.info("recording uploaded: session=%s", session)
             except (httpx.HTTPError, OSError) as exc:
                 log.warning("recording upload failed: session=%s error=%s", session, exc)

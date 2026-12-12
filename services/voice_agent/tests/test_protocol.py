@@ -627,3 +627,42 @@ async def test_when_the_place_check_fails_the_answer_is_taken(server, fakes, ai)
         await phone.say()
         await until(lambda: len(fakes.spoken) == 3)
     assert fakes.spoken[2] == P.ASK_INJURY  # no AI lines given: the script's question
+
+
+# ---------------------------------------------------------------- recording: both sides
+def samples(audio: bytes) -> list[int]:
+    return list(struct.unpack(f"<{len(audio) // 2}h", audio))
+
+
+async def test_the_recording_has_the_agent_too_not_only_the_caller(server, fakes):
+    fakes.heard += ["Sony World signal ke paas paani nahi aa raha"]
+    fakes.understood += [U(Category.WATER, "Sony World signal")]
+    fakes.places += [[SONY]]
+    async with websockets.connect(url(server, "rec", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: fakes.spoken == [P.GREETING])
+        await phone.audio(quiet(300))  # the greeting (200 ms of fake speech) plays
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 2)
+        await phone.audio(quiet(500))  # the read-back plays
+    await until(lambda: len(fakes.uploads) == 1)
+    audio = samples(fakes.uploads[0][1])
+    # The fake agent voice is samples of 1; the caller's speech is +-3000; silence is 0.
+    assert audio[: 200 * 8] == [1] * (200 * 8)  # the greeting, from the first moment
+    assert {3000, -3000} <= set(audio)  # the caller
+    assert audio.count(1) >= 2 * 200 * 8  # greeting and read-back
+
+
+async def test_what_the_caller_cut_off_is_not_in_the_recording():
+    class Ws:
+        async def send_text(self, text: str) -> None:
+            pass
+
+    call = agent.Call(ws=Ws(), session="s", provider=TelephonyProvider.EXOTEL)  # type: ignore[arg-type]
+    await call.play(b"\x01\x00" * 8000)  # a 1-second prompt at stream time 0
+    call.seg.feed(quiet(300))  # 300 ms later the caller talks over it
+    await call.interrupt("speech")
+    assert len(call.agent_track) == 300 * 16
+    await call.play(b"\x02\x00" * 1600)  # 200 ms: the next prompt starts now, not at 1 s
+    assert len(call.agent_track) == 500 * 16

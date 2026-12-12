@@ -140,6 +140,10 @@ nothing, more than 8 turns, or the keypad menu missed twice hand the call to a p
 the caller said is saved for an officer to review and a callback is logged ("our staff will
 call you within 30 minutes").
 
+Call recordings, which officers play on the ticket page, have both sides of the call: the
+caller and the agent, mixed on the call's own clock. A prompt the caller interrupted is cut where
+they started talking, as they heard it. Recordings made before this change have the caller only.
+
 #### Missed calls
 
 Citizens with no call balance can give a missed call: we reject it before it is answered, so
