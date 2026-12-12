@@ -310,6 +310,21 @@ through Vobiz: set `OUTBOUND_PROVIDER=vobiz`, `VOBIZ_AUTH_ID`, `VOBIZ_AUTH_TOKEN
 citizen record and nobody is called. Staging runs the notifier. The local stack doesn't run it or
 set `CITIZEN_DATA_KEY`, so no verify calls are queued locally.
 
+The phone agent asks once more for a road, junction, building or bus stop when the first match
+is only a broad neighbourhood. A known precise landmark replaces the area centre; if the caller
+cannot narrow it down, the complaint keeps its approximate area point and remains unverified.
+The geocoding worker copies a successful result to the ticket map unless a GPS fix, citizen map
+pin or officer correction already exists. Spoken areas and geocoder results never assign an
+official GBA ward; that requires a validated pin inside a verified ward boundary.
+
+For a small, single-worker pilot, optional street-level search can use Nominatim by setting
+`GEOCODER_PROVIDER=nominatim` and an identifying `GEOCODER_USER_AGENT` (include an operator
+contact). It is rate-limited to one request per second per worker and caches results for a day.
+The public OSM endpoint is not for bulk imports or multi-replica production use. Keep the
+default `bengaluru` provider for offline approximate area matching, or configure a hosted or
+self-hosted geocoder endpoint that permits your expected traffic. Geocoded points show an
+estimated radius because the provider does not return a survey-grade accuracy measurement.
+
 ## Accounts and sign-in
 
 **Officers** sign in at http://localhost:3000 with an email and password. There is no sign-up

@@ -59,6 +59,8 @@ services:
     env_file: .env.local
     environment:
       GEOCODER_PROVIDER: ${GEOCODER_PROVIDER:-bengaluru}
+      GEOCODER_USER_AGENT: ${GEOCODER_USER_AGENT:-}
+      GEOCODER_NOMINATIM_URL: ${GEOCODER_NOMINATIM_URL:-https://nominatim.openstreetmap.org/search}
     depends_on:
       temporal: { condition: service_started }
       redis: { condition: service_healthy }
