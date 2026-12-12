@@ -5,6 +5,7 @@
 - The voice agent: the shared service token (CORE_API_SERVICE_TOKEN).
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Literal
@@ -13,6 +14,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from awaaz_contracts.models import OfficerRole
 from core_api.db.models import AuthSession, Officer
 from core_api.db.session import get_session
 from core_api.modules.auth.security import token_hash, tokens_equal
@@ -52,6 +54,30 @@ async def current_officer(request: Request, db: AsyncSession = Depends(get_sessi
     if officer is None:
         raise _unauthorized("Your session has ended. Sign in again")
     return officer
+
+
+def officer_with_role(*allowed: OfficerRole) -> Callable[..., Awaitable[Officer]]:
+    """A dependency: the signed-in officer, if their role is one of `allowed` (else 403)."""
+
+    async def dependency(officer: Officer = Depends(current_officer)) -> Officer:
+        if officer.role not in allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Your role cannot do this")
+        return officer
+
+    return dependency
+
+
+# Who works on tickets; ward officers only see their own wards' (tickets/api.py).
+ticket_officer = officer_with_role(
+    OfficerRole.ADMIN, OfficerRole.SUPERVISOR, OfficerRole.WARD_OFFICER
+)
+# Who may move a ticket between wards.
+ward_supervisor = officer_with_role(OfficerRole.ADMIN, OfficerRole.SUPERVISOR)
+# Who calls back citizens the voice agent could not help.
+callback_officer = officer_with_role(
+    OfficerRole.ADMIN, OfficerRole.SUPERVISOR, OfficerRole.CALLBACK_AGENT
+)
+admin_officer = officer_with_role(OfficerRole.ADMIN)
 
 
 async def _citizen_phone(db: AsyncSession, token: str) -> str | None:

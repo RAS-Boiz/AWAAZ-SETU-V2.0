@@ -17,10 +17,10 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from awaaz_contracts.models import RecordingUrl
-from core_api.db.models import Complaint
+from core_api.db.models import Complaint, Officer
 from core_api.db.session import get_session
-from core_api.modules.auth.deps import current_officer, is_service_token
-from core_api.modules.tickets.api import recording_path
+from core_api.modules.auth.deps import is_service_token, ticket_officer
+from core_api.modules.tickets.api import recording_path, visible_ticket
 from core_api.settings import settings
 
 router = APIRouter(tags=["recordings"])
@@ -69,11 +69,18 @@ async def _complaint_recording(db: AsyncSession, complaint_id: UUID) -> str:
 @router.get(
     "/recordings/{complaint_id}/url",
     response_model=RecordingUrl,
-    dependencies=[Depends(current_officer)],
 )
-async def signed_url(complaint_id: UUID, db: AsyncSession = Depends(get_session)) -> RecordingUrl:
+async def signed_url(
+    complaint_id: UUID,
+    officer: Officer = Depends(ticket_officer),
+    db: AsyncSession = Depends(get_session),
+) -> RecordingUrl:
     if not settings.core_api_service_token:
         raise HTTPException(status_code=404, detail="recordings are not configured")
+    complaint = await db.get(Complaint, complaint_id)
+    if complaint is None:
+        raise HTTPException(status_code=404, detail="no recording")
+    await visible_ticket(db, officer, complaint.ticket_id)
     await _complaint_recording(db, complaint_id)
     expires = int(time.time()) + LINK_SECONDS
     url = (

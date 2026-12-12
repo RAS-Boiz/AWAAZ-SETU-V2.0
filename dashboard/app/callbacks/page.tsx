@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { api, API_URL, formatWhen, SignedOut, useOfficer } from "../officer";
+import { api, API_URL, formatWhen, SignedOut, useOfficer, worksCallbacks } from "../officer";
 import OfficerSignIn from "../officer-sign-in";
+import RoleNotice from "../role-notice";
 
 // The voice agent's human fallback: it told each caller "our staff will call you within
 // 30 minutes". Mirrors CallbackItem in contracts/awaaz_contracts/models.py.
@@ -59,7 +60,7 @@ export default function CallbacksPage() {
   );
 
   useEffect(() => {
-    if (!officer) return;
+    if (!officer || !worksCallbacks(officer.role)) return;
     const controller = new AbortController();
     void load(controller.signal);
     const t = setInterval(() => void load(controller.signal), POLL_MS);
@@ -87,6 +88,9 @@ export default function CallbacksPage() {
   }
   if (officer === null) {
     return <OfficerSignIn apiUrl={API_URL} notice={notice} onSignedIn={signedIn} />;
+  }
+  if (!worksCallbacks(officer.role)) {
+    return <RoleNotice officer={officer} what="Callbacks are handled by the helpdesk" href="/" linkText="Go to your tickets" onSignOut={() => void signOut()} />;
   }
 
   const overdue = status === "pending" ? items.filter((i) => minutesLeft(i.due_at, now) < 0).length : 0;

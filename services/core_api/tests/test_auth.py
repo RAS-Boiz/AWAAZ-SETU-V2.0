@@ -31,7 +31,7 @@ async def test_officer_sign_in_and_out(client, create_officer):
 
     r = await _login(client, email="  Officer@Example.IN ")
     assert r.status_code == 200, r.text
-    assert r.json()["email"] == EMAIL and r.json()["role"] == "officer"
+    assert r.json()["email"] == EMAIL and r.json()["role"] == "supervisor"
     cookie = r.headers["set-cookie"]
     assert settings.session_cookie_name in cookie
     assert "HttpOnly" in cookie and "samesite=lax" in cookie.lower()

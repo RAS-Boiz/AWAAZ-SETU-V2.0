@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core_api.db.session import SessionLocal
+from core_api.modules.wards import assign_landmark_wards
 
 CORPORATION_COUNTS = {"Central": 63, "East": 50, "North": 72, "South": 72, "West": 112}
 
@@ -84,14 +85,26 @@ async def install_wards(
         await db.execute(
             text("""
                 CREATE TEMP TABLE ward_import ON COMMIT DROP AS
-                SELECT corporation, number, name, name_kn,
-                       ST_Multi(ST_Force2D(ST_GeomFromGeoJSON(geometry))) AS boundary
+                SELECT corporation, number, name, name_kn, NOT ST_IsValid(raw) AS repaired,
+                       -- Published boundaries often have tiny self-intersections: repair them
+                       -- and keep the polygons. A shape that collapses stays empty and fails.
+                       ST_Multi(ST_CollectionExtract(ST_MakeValid(raw), 3)) AS boundary
                 FROM jsonb_to_recordset(CAST(:wards AS jsonb))
                     AS ward(corporation text, number integer, name text,
-                            name_kn text, geometry text)
+                            name_kn text, geometry text),
+                     ST_Force2D(ST_GeomFromGeoJSON(geometry)) AS raw
             """),
             {"wards": json.dumps(wards)},
         )
+        repaired = [
+            f"{corporation} {number}"
+            for corporation, number in await db.execute(
+                text(
+                    "SELECT corporation, number FROM ward_import WHERE repaired "
+                    "ORDER BY corporation, number"
+                )
+            )
+        ]
         invalid = await db.execute(
             text("""
             SELECT corporation, number,
@@ -132,7 +145,11 @@ async def install_wards(
             """),
             {"boundary_version": version, "source_url": source_url},
         )
+        assigned = await assign_landmark_wards(db)
     print(f"Installed {len(wards)} Bengaluru wards ({version})")
+    if repaired:
+        print(f"Repaired self-intersecting boundaries: {', '.join(repaired)}")
+    print(f"Gave {assigned} landmark tickets their ward")
 
 
 def parse_pilot_ward(value: str) -> tuple[str, int]:

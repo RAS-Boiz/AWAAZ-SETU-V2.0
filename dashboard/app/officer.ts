@@ -3,7 +3,7 @@
 // Officer pages share: the session check, API calls that notice an expired session, and the
 // ticket types. Week 1 kept types hand-written; they mirror contracts/awaaz_contracts/models.py.
 import { useCallback, useEffect, useState } from "react";
-import type { Officer } from "./officer-sign-in";
+import type { Officer, Role } from "./officer-sign-in";
 import type { TicketLocation } from "./ticket-map";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -22,6 +22,7 @@ export type Ticket = TicketLocation & {
   emergency: boolean;
   landmark_name: string | null;
   ward_id: string | null;
+  ward_source?: "auto" | "landmark" | "officer" | null;
 };
 
 export type Reporter = {
@@ -101,6 +102,20 @@ export function useOfficer() {
 
   return { officer, notice, signOut, expired, signedIn };
 }
+
+export const roleLabels: Record<Role, string> = {
+  admin: "Administrator",
+  supervisor: "Supervisor · all wards",
+  ward_officer: "Ward officer",
+  callback_agent: "Callback agent",
+};
+
+/** Who works tickets (ward officers only in their own wards). */
+export const worksTickets = (role: Role) => role !== "callback_agent";
+/** Who moves tickets between wards. */
+export const assignsWards = (role: Role) => role === "admin" || role === "supervisor";
+/** Who calls back citizens the voice agent could not help. */
+export const worksCallbacks = (role: Role) => role !== "ward_officer";
 
 export const priorityStyles: Record<Priority, { label: string; className: string }> = {
   critical: { label: "Critical", className: "bg-rose-700 text-white ring-rose-800" },
