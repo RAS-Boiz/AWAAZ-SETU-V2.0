@@ -182,7 +182,7 @@ docker compose exec core_api python -m core_api.manage demo-team   # demo accoun
 ```
 
 A ticket gets its ward from the first report's GPS fix or map pin, from the landmark the caller
-named (when it is well inside one ward), from an officer's pin, or from a supervisor who assigns
+named (the ward its point falls in), from an officer's pin, or from a supervisor who assigns
 one. Tickets without a ward are visible to supervisors and admins only.
 
 | Officer sign-in | Signed in |

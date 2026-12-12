@@ -12,9 +12,10 @@ from core_api.modules.auth.deps import current_officer
 
 router = APIRouter(tags=["wards"])
 
-# A caller's landmark is a single point for a place that may be large (a lake, a market), so
-# it decides the ward only when it is well inside one.
-LANDMARK_CLEARANCE_M = 100.0
+# A known landmark is one of our own curated points, so the ward it falls in is the ticket's
+# ward even right at an edge: junctions and flyovers sit on the roads that divide wards (23
+# of the 43 Bengaluru landmarks are within 100 m of one). A supervisor can move the ticket.
+LANDMARK_CLEARANCE_M = 0.0
 
 _WARD_AT = text("""
     SELECT corporation, number
