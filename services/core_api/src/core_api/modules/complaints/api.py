@@ -183,7 +183,7 @@ async def create_complaint(
                 route = await route_for(db, settings.city_id, category, ward)
                 after = priority_for(body.injury, body.emergency, 1)
                 before = after
-                # A known landmark (not just an area) well inside one ward decides the ward.
+                # A known landmark (not just an area) decides the ward it falls in.
                 gba_ward = None
                 if landmark is not None and landmark.kind == "landmark" and body.lat is None:
                     gba_ward = await ward_at(db, landmark.lat, landmark.lng, LANDMARK_CLEARANCE_M)

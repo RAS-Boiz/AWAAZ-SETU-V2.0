@@ -196,3 +196,26 @@ async def test_existing_landmark_tickets_get_their_ward_after_an_import(staff, s
         assert await assign_landmark_wards(db) == 0  # already assigned: nothing to do
     detail = (await staff.get(f"/tickets/{ticket}")).json()
     assert (detail["ward"]["number"], detail["ward_source"]) == (1, "landmark")
+
+
+async def test_a_landmark_near_a_ward_edge_still_decides_the_ward(staff, sessionmaker):
+    """Junctions sit on the roads that divide wards: about 30 m inside still counts."""
+    landmark_id, lat, lng = await _landmark(sessionmaker)
+    async with sessionmaker.begin() as db:
+        await db.execute(
+            text("""
+                INSERT INTO bengaluru_wards
+                    (corporation, number, name, name_kn, boundary_version, source_url, boundary)
+                VALUES
+                  ('South', 28, 'Edge ward', 'ಅಂಚು', 'test', 'fixture',
+                   ST_Multi(ST_MakeEnvelope(:lng - 0.01, :lat - 0.01, :lng + 0.0003, :lat + 0.01,
+                                            4326))),
+                  ('South', 29, 'Next ward', 'ಮುಂದಿನ', 'test', 'fixture',
+                   ST_Multi(ST_MakeEnvelope(:lng + 0.0003, :lat - 0.01, :lng + 0.02, :lat + 0.01,
+                                            4326)))
+            """),
+            {"lat": lat, "lng": lng},
+        )
+    ticket = await _file(staff, "junction", landmark_id=landmark_id)
+    detail = (await staff.get(f"/tickets/{ticket}")).json()
+    assert (detail["ward"]["number"], detail["ward_source"]) == (28, "landmark")
