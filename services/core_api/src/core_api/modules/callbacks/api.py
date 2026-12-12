@@ -23,7 +23,7 @@ from awaaz_contracts.models import (
 )
 from core_api.db.models import Callback, CallSession, Officer, Ticket
 from core_api.db.session import get_session
-from core_api.modules.auth.deps import current_officer, is_service_token
+from core_api.modules.auth.deps import callback_officer, is_service_token
 
 router = APIRouter(tags=["callbacks"])
 CALLBACK_WITHIN = timedelta(minutes=30)  # what the caller is promised
@@ -103,7 +103,7 @@ async def create_callback(body: CreateCallback, db: AsyncSession = Depends(get_s
 
 
 @router.get(
-    "/callbacks", response_model=list[CallbackItem], dependencies=[Depends(current_officer)]
+    "/callbacks", response_model=list[CallbackItem], dependencies=[Depends(callback_officer)]
 )
 async def list_callbacks(
     status: CallbackStatus | None = CallbackStatus.PENDING,
@@ -127,7 +127,7 @@ async def list_callbacks(
 async def update_callback(
     callback_id: uuid.UUID,
     body: CallbackUpdate,
-    officer: Officer = Depends(current_officer),
+    officer: Officer = Depends(callback_officer),
     db: AsyncSession = Depends(get_session),
 ) -> CallbackItem:
     async with db.begin():

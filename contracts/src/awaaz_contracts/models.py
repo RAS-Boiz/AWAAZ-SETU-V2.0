@@ -200,6 +200,46 @@ class WardStatus(StrEnum):
     VERIFICATION_NEEDED = "verification_needed"
 
 
+class WardSource(StrEnum):
+    """How a ticket's ward was decided."""
+
+    AUTO = "auto"  # the first report's GPS fix or map pin, clear of the ward's edge
+    LANDMARK = "landmark"  # the known landmark the caller named
+    OFFICER = "officer"  # a supervisor chose it, or an officer pinned the ticket
+
+
+class WardRef(BaseModel):
+    corporation: Literal["Central", "East", "North", "South", "West"]
+    number: int = Field(ge=1, le=200)
+
+
+class TicketWardUpdate(WardRef):
+    """A supervisor assigns a ticket to a ward (e.g. one of the suggested wards)."""
+
+
+class OfficerRole(StrEnum):
+    ADMIN = "admin"  # everything, plus managing officer accounts
+    SUPERVISOR = "supervisor"  # every ward; assigns tickets to wards
+    WARD_OFFICER = "ward_officer"  # tickets in their own wards
+    CALLBACK_AGENT = "callback_agent"  # the callbacks queue only
+
+
+class OfficerView(BaseModel):
+    id: UUID
+    email: str
+    name: str
+    role: OfficerRole
+    is_active: bool = True
+    wards: list[WardIdentity] = Field(default_factory=list)
+
+
+class OfficerUpdate(BaseModel):
+    """An admin changes an officer's role and/or wards (the full list replaces the old one)."""
+
+    role: OfficerRole | None = None
+    wards: list[WardRef] | None = Field(default=None, max_length=400)
+
+
 class TicketSummary(BaseModel):
     id: UUID
     number: str
@@ -222,6 +262,7 @@ class TicketSummary(BaseModel):
     ward_id: str | None = None
     ward_status: WardStatus = WardStatus.VERIFICATION_NEEDED
     ward: WardSummary | None = None
+    ward_source: WardSource | None = None
     suggested_wards: list[WardIdentity] = Field(default_factory=list)
 
 
@@ -354,6 +395,7 @@ class TicketEventKind(StrEnum):
     PRIORITY_CHANGED = "priority_changed"
     LOCATION_SET = "location_set"
     CITIZEN_NOTIFIED = "citizen_notified"
+    WARD_SET = "ward_set"
 
 
 class ActorKind(StrEnum):

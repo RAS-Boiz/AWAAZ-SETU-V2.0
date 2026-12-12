@@ -3,7 +3,10 @@
 import Link from "next/link";
 import { useState } from "react";
 
-export type Officer = { id: string; email: string; name: string; role: string };
+import type { WardIdentity } from "./ward-label";
+
+export type Role = "admin" | "supervisor" | "ward_officer" | "callback_agent";
+export type Officer = { id: string; email: string; name: string; role: Role; is_active: boolean; wards: WardIdentity[] };
 
 export default function OfficerSignIn({
   apiUrl,

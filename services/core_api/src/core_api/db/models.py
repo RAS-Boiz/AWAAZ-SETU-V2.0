@@ -86,6 +86,11 @@ class Ticket(Base):
     landmark_id: Mapped[int | None] = mapped_column(ForeignKey("landmarks.id"))
     location: Mapped[str | None] = mapped_column(GeographyPoint())
     embedding: Mapped[Any] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+    # A GBA ward decided by a landmark or an officer (awaaz_contracts.WardSource). When NULL,
+    # the ward comes from the first report's GPS fix or map pin (see tickets/api.py).
+    ward_corporation: Mapped[str | None] = mapped_column(Text)
+    ward_number: Mapped[int | None] = mapped_column(Integer)
+    ward_source: Mapped[str | None] = mapped_column(Text)
 
 
 class Complaint(Base):
@@ -191,11 +196,24 @@ class Officer(Base):
     email: Mapped[str] = mapped_column(String, unique=True)  # stored lower-cased
     name: Mapped[str] = mapped_column(String)
     password_hash: Mapped[str] = mapped_column(String)
-    role: Mapped[str] = mapped_column(String, default="officer")  # officer | admin
+    # admin | supervisor | ward_officer | callback_agent (awaaz_contracts.OfficerRole)
+    role: Mapped[str] = mapped_column(String, default="ward_officer")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     failed_logins: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class OfficerWard(Base):
+    """A ward an officer covers (ward officers see only these wards' tickets)."""
+
+    __tablename__ = "officer_wards"
+
+    officer_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("officers.id", ondelete="CASCADE"), primary_key=True
+    )
+    corporation: Mapped[str] = mapped_column(Text, primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
 
 
 class AuthSession(Base):

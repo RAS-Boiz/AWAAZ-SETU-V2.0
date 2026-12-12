@@ -15,6 +15,7 @@ from core_api.modules.geo.api import router as geo_router
 from core_api.modules.geo.service import seed_landmarks
 from core_api.modules.lifecycle.api import router as lifecycle_router
 from core_api.modules.notifications.api import router as notifications_router
+from core_api.modules.officers.api import router as officers_router
 from core_api.modules.recordings.api import router as recordings_router
 from core_api.modules.routing.rules import seed_rules
 from core_api.modules.telephony.api import router as telephony_router
@@ -73,6 +74,7 @@ app.include_router(understanding_router)
 app.include_router(geo_router)
 app.include_router(recordings_router)
 app.include_router(wards_router)
+app.include_router(officers_router)
 
 
 @app.get("/healthz")

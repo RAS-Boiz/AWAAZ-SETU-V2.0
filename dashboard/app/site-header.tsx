@@ -18,6 +18,7 @@ const navItems = [
   { href: "/citizen", label: "Report a problem" },
   { href: "/", label: "Officer dashboard" },
   { href: "/callbacks", label: "Callbacks" },
+  { href: "/team", label: "Team" },
 ];
 
 export default function SiteHeader() {

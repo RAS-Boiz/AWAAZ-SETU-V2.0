@@ -8,17 +8,21 @@ import { categoryColors, categoryLabels, statusStyle } from "../../categories";
 import {
   api,
   API_URL,
+  assignsWards,
   formatWhen,
   SignedOut,
   useOfficer,
+  worksTickets,
   type Landmark,
   type Reporter,
   type TicketDetail,
 } from "../../officer";
-import OfficerSignIn from "../../officer-sign-in";
+import OfficerSignIn, { type Officer } from "../../officer-sign-in";
+import RoleNotice from "../../role-notice";
+import { useWardList, WardPicker } from "../../ward-picker";
 import { DueText, PriorityBadge } from "../../ticket-badges";
 import { StatusPanel, TicketHistory } from "../../ticket-lifecycle";
-import { wardStatusLabel } from "../../ward-label";
+import { wardLabel, type WardIdentity } from "../../ward-label";
 
 const TicketMap = dynamic(() => import("../../ticket-map"), {
   ssr: false,
@@ -32,7 +36,7 @@ const languages: Record<string, string> = {
 
 export default function TicketPage() {
   const { id } = useParams<{ id: string }>();
-  const { officer, notice, expired, signedIn } = useOfficer();
+  const { officer, notice, expired, signedIn, signOut } = useOfficer();
   const [ticket, setTicket] = useState<TicketDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,35 +51,40 @@ export default function TicketPage() {
   }, [id, expired]);
 
   useEffect(() => {
-    if (officer) void load();
+    if (officer && worksTickets(officer.role)) void load();
   }, [officer, load]);
 
   if (officer === undefined) {
     return <main className="mx-auto max-w-6xl px-4 py-16 text-center text-slate-600 sm:px-6"><p role="status">Checking your sign-in…</p></main>;
   }
   if (officer === null) return <OfficerSignIn apiUrl={API_URL} notice={notice} onSignedIn={signedIn} />;
+  if (!worksTickets(officer.role)) {
+    return <RoleNotice officer={officer} what="Tickets are handled by ward officers" href="/callbacks" linkText="Go to the callbacks queue" onSignOut={() => void signOut()} />;
+  }
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
       <Link href="/" className="text-sm font-semibold text-navy-700 underline underline-offset-4 hover:text-navy-950">← All tickets</Link>
       {error && (
         <div role="alert" className="mt-4 border-l-4 border-rose-700 bg-rose-50 px-4 py-3 text-rose-900">
-          {error === "ticket not found" ? "This ticket does not exist." : `The ticket could not be loaded: ${error}`}
+          {error === "ticket not found" ? "This ticket does not exist, or it is outside your wards." : `The ticket could not be loaded: ${error}`}
         </div>
       )}
       {!ticket && !error && <p role="status" className="py-16 text-center text-slate-600">Loading the ticket…</p>}
-      {ticket && <TicketView ticket={ticket} onChanged={setTicket} onReload={load} onSignedOut={expired} />}
+      {ticket && <TicketView ticket={ticket} officer={officer} onChanged={setTicket} onReload={load} onSignedOut={expired} />}
     </main>
   );
 }
 
 function TicketView({
   ticket,
+  officer,
   onChanged,
   onReload,
   onSignedOut,
 }: {
   ticket: TicketDetail;
+  officer: Officer;
   onChanged: (t: TicketDetail) => void;
   onReload: () => Promise<void>;
   onSignedOut: () => void;
@@ -140,14 +149,102 @@ function TicketView({
           )}
           <p className="mt-3 text-slate-800">
             {place ?? <span className="text-slate-500">No place given</span>}
-            <span className="block text-sm text-slate-500">{wardStatusLabel(ticket.ward, ticket.suggested_wards)}</span>
           </p>
+          <WardPanel ticket={ticket} canAssign={assignsWards(officer.role)} onSignedOut={onSignedOut}
+            onChanged={async () => { onChanged(await api<TicketDetail>(`/tickets/${encodeURIComponent(ticket.id)}`)); setVersion((v) => v + 1); }} />
           <LocationFixer ticket={ticket} onChanged={(t) => { onChanged(t); setVersion((v) => v + 1); }} onSignedOut={onSignedOut} />
         </section>
       </div>
 
       <TicketHistory ticketId={ticket.id} version={version} onSignedOut={onSignedOut} />
     </>
+  );
+}
+
+const wardSources: Record<string, string> = {
+  auto: "from the caller's device location or map pin",
+  landmark: "from the landmark the caller named",
+  officer: "set by an officer",
+};
+
+function WardPanel({
+  ticket,
+  canAssign,
+  onChanged,
+  onSignedOut,
+}: {
+  ticket: TicketDetail;
+  canAssign: boolean;
+  onChanged: () => Promise<void>;
+  onSignedOut: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [changing, setChanging] = useState(false);
+  const wards = useWardList(onSignedOut);
+  const suggested = ticket.suggested_wards ?? [];
+
+  const assign = async (ward: WardIdentity) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api(`/tickets/${encodeURIComponent(ticket.id)}/ward`, {
+        method: "PATCH",
+        body: JSON.stringify({ corporation: ward.corporation, number: ward.number }),
+      });
+      await onChanged();
+      setChanging(false);
+      setMessage({ ok: true, text: `Assigned to ${wardLabel(ward)}. Its ward officers can now see this ticket.` });
+    } catch (e) {
+      if (e instanceof SignedOut) onSignedOut();
+      else setMessage({ ok: false, text: `Could not assign the ward: ${e instanceof Error ? e.message : e}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={`mt-3 rounded-md border px-4 py-3 text-sm ${ticket.ward ? "border-slate-200 bg-white" : "border-saffron bg-amber-50"}`}>
+      {ticket.ward ? (
+        <p className="text-slate-800">
+          <strong className="text-navy-950">{wardLabel(ticket.ward)}</strong>
+          {ticket.ward_source && <span className="block text-slate-500">Ward {wardSources[ticket.ward_source] ?? ""}</span>}
+        </p>
+      ) : (
+        <p className="text-amber-950">
+          <strong>No ward yet.</strong> Ward officers cannot see this ticket until it has one.
+          {canAssign ? " Assign it below, or drop a pin on the map." : ""}
+        </p>
+      )}
+      {canAssign && !ticket.ward && suggested.length > 0 && (
+        <div className="mt-3">
+          <p className="font-semibold text-slate-900">From the place the caller named:</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {suggested.map((w) => (
+              <button key={`${w.corporation}-${w.number}`} type="button" disabled={busy} onClick={() => void assign(w)}
+                className="rounded-md border border-navy-700 bg-white px-3 py-1.5 font-semibold text-navy-800 hover:bg-navy-50 disabled:opacity-60">
+                Assign {wardLabel(w)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {canAssign && (ticket.ward && !changing ? (
+        <button type="button" onClick={() => setChanging(true)} className="mt-2 font-semibold text-navy-700 underline underline-offset-4">
+          Move to another ward
+        </button>
+      ) : (
+        <div className="mt-3">
+          <p className="mb-2 font-semibold text-slate-900">{ticket.ward ? "Move to another ward:" : "Or choose any ward:"}</p>
+          <WardPicker wards={wards} busy={busy} onPick={(w) => void assign(w)} idPrefix="ticket-ward" />
+        </div>
+      ))}
+      {message && (
+        <p role="status" className={`mt-3 border-l-4 px-3 py-2 ${message.ok ? "border-tricolour-green bg-emerald-50 text-emerald-950" : "border-rose-700 bg-rose-50 text-rose-900"}`}>
+          {message.text}
+        </p>
+      )}
+    </div>
   );
 }
 

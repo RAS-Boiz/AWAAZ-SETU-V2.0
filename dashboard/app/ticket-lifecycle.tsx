@@ -56,7 +56,7 @@ const notesFor: Record<TicketStatus, string[]> = {
 
 type TicketEvent = {
   id: number;
-  kind: "created" | "reporter_joined" | "status_changed" | "priority_changed" | "location_set" | "citizen_notified";
+  kind: "created" | "reporter_joined" | "status_changed" | "priority_changed" | "location_set" | "citizen_notified" | "ward_set";
   created_at: string;
   actor_kind: "officer" | "system" | "citizen";
   actor_name: string | null;
@@ -229,6 +229,10 @@ function describe(e: TicketEvent): string {
       return `Priority changed from ${String(e.data.from)} to ${String(e.data.to)}`;
     case "location_set":
       return "Location set by an officer";
+    case "ward_set": {
+      const to = e.data.to as { corporation?: string; number?: number; name?: string } | undefined;
+      return to ? `Assigned to ward ${String(to.number)} · ${String(to.name)} (Bengaluru ${String(to.corporation)})` : "Ward assigned";
+    }
     case "citizen_notified":
       return describeCall(e.data);
     case "status_changed":

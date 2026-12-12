@@ -158,6 +158,33 @@ Signing in sets an httpOnly session cookie (12 hours). `GET /tickets` and the da
 Five wrong passwords lock the account for 15 minutes. Resetting a password or deactivating an
 account ends that officer's sessions.
 
+**Roles and wards.** Each officer has one role:
+
+| Role | Sees and does |
+|---|---|
+| `admin` | Everything, and the **Team** page (roles and wards) |
+| `supervisor` | Every ward's tickets; assigns tickets to wards |
+| `ward_officer` (default) | Only the tickets in their own wards |
+| `callback_agent` | Only the callbacks queue |
+
+Wards are the 369 GBA wards (2025, five corporations). Load them once, then give a ward
+officer their wards with `--ward Corporation:number`:
+
+```bash
+curl -L -o gba_wards.geojson \
+  https://data.bharatlas.com/admin/wards-bengaluru-gba/wards_bengaluru_gba.a181f1d8.geojson
+docker compose cp gba_wards.geojson core_api:/tmp/gba_wards.geojson
+docker compose exec core_api python -m core_api.ward_import /tmp/gba_wards.geojson \
+  --version gba-2025 --source-url https://data.opencity.in/   # OpenCity data, CC0
+docker compose exec core_api python -m core_api.manage create-officer \
+  --email ravi@example.in --name "Ravi Kumar" --role ward_officer --ward East:47 --ward East:45
+docker compose exec core_api python -m core_api.manage demo-team   # demo accounts, one password
+```
+
+A ticket gets its ward from the first report's GPS fix or map pin, from the landmark the caller
+named (when it is well inside one ward), from an officer's pin, or from a supervisor who assigns
+one. Tickets without a ward are visible to supervisors and admins only.
+
 | Officer sign-in | Signed in |
 |---|---|
 | <img src="docs/images/officer-sign-in.png" alt="Officer sign-in form with official email and password fields" width="420"> | <img src="docs/images/officer-signed-in.png" alt="Officer dashboard with a 'Signed in as Demo Officer' bar and sign-out link above the ticket summary" width="420"> |

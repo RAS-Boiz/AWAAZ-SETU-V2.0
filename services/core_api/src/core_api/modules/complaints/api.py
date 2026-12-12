@@ -29,6 +29,7 @@ from awaaz_contracts.models import (
     LocationSource,
     Priority,
     TicketEventKind,
+    WardSource,
 )
 from core_api.db.models import (
     CallSession,
@@ -46,6 +47,7 @@ from core_api.modules.callbacks.api import new_callback
 from core_api.modules.citizens.service import upsert_citizen
 from core_api.modules.geo.service import CachedLandmark, index
 from core_api.modules.routing.rules import route_for
+from core_api.modules.wards import LANDMARK_CLEARANCE_M, ward_at
 from core_api.settings import settings
 
 log = logging.getLogger(__name__)
@@ -181,6 +183,10 @@ async def create_complaint(
                 route = await route_for(db, settings.city_id, category, ward)
                 after = priority_for(body.injury, body.emergency, 1)
                 before = after
+                # A known landmark (not just an area) well inside one ward decides the ward.
+                gba_ward = None
+                if landmark is not None and landmark.kind == "landmark" and body.lat is None:
+                    gba_ward = await ward_at(db, landmark.lat, landmark.lng, LANDMARK_CLEARANCE_M)
                 ticket = Ticket(
                     city_id=settings.city_id,
                     category=category,
@@ -193,6 +199,9 @@ async def create_complaint(
                     needs_review=needs_review,
                     summary_en=body.summary_en or None,
                     ward_id=ward,
+                    ward_corporation=gba_ward[0] if gba_ward else None,
+                    ward_number=gba_ward[1] if gba_ward else None,
+                    ward_source=WardSource.LANDMARK.value if gba_ward else None,
                     landmark_id=landmark.id if landmark else None,
                     location=_point(lat, lng) if lat is not None and lng is not None else None,
                     embedding=embedding,

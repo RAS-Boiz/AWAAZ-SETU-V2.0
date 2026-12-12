@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import (  # noqa: E402
 )
 from sqlalchemy.pool import NullPool  # noqa: E402
 
-from core_api.db.models import Officer  # noqa: E402
+from core_api.db.models import Officer, OfficerWard  # noqa: E402
 from core_api.db.session import get_session  # noqa: E402
 from core_api.embeddings import embedder  # noqa: E402
 from core_api.main import app  # noqa: E402
@@ -142,17 +142,24 @@ OFFICER_EMAIL, OFFICER_PASSWORD = "officer@example.in", "correct horse battery"
 @pytest.fixture
 def create_officer(sessionmaker: async_sessionmaker[AsyncSession]):  # type: ignore[no-untyped-def]
     async def _create(
-        email: str = OFFICER_EMAIL, password: str = OFFICER_PASSWORD, *, active: bool = True
+        email: str = OFFICER_EMAIL,
+        password: str = OFFICER_PASSWORD,
+        *,
+        active: bool = True,
+        role: str = "supervisor",
+        wards: tuple[tuple[str, int], ...] = (),
     ) -> None:
         async with sessionmaker() as s, s.begin():
-            s.add(
-                Officer(
-                    email=email,
-                    name="Test Officer",
-                    password_hash=hash_password(password),
-                    is_active=active,
-                )
+            officer = Officer(
+                email=email,
+                name="Test Officer",
+                password_hash=hash_password(password),
+                is_active=active,
+                role=role,
             )
+            s.add(officer)
+            await s.flush()
+            s.add_all(OfficerWard(officer_id=officer.id, corporation=c, number=n) for c, n in wards)
 
     return _create
 

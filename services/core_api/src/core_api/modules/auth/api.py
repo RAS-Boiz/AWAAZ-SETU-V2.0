@@ -2,13 +2,13 @@
 
 import logging
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from awaaz_contracts.models import OfficerView
 from core_api.db.models import AuthSession, Officer, PhoneVerification
 from core_api.db.session import get_session
 from core_api.modules.auth.deps import current_officer
@@ -23,6 +23,7 @@ from core_api.modules.auth.security import (
     token_hash,
     tokens_equal,
 )
+from core_api.modules.officers.api import officer_view
 from core_api.settings import settings
 
 log = logging.getLogger(__name__)
@@ -37,21 +38,10 @@ class LoginRequest(BaseModel):
     password: str = Field(max_length=1024)
 
 
-class OfficerOut(BaseModel):
-    id: UUID
-    email: str
-    name: str
-    role: str
-
-    @classmethod
-    def of(cls, officer: Officer) -> "OfficerOut":
-        return cls(id=officer.id, email=officer.email, name=officer.name, role=officer.role)
-
-
-@router.post("/officer/login", response_model=OfficerOut)
+@router.post("/officer/login", response_model=OfficerView)
 async def officer_login(
     body: LoginRequest, response: Response, db: AsyncSession = Depends(get_session)
-) -> OfficerOut:
+) -> OfficerView:
     now = datetime.now(UTC)
     email = body.email.strip().lower()
     token = new_token()
@@ -98,7 +88,7 @@ async def officer_login(
         domain=settings.session_cookie_domain,
         path="/",
     )
-    return OfficerOut.of(officer)
+    return await officer_view(db, officer)
 
 
 @router.post("/officer/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -118,9 +108,11 @@ async def officer_logout(request: Request, db: AsyncSession = Depends(get_sessio
     return response
 
 
-@router.get("/officer/me", response_model=OfficerOut)
-async def officer_me(officer: Officer = Depends(current_officer)) -> OfficerOut:
-    return OfficerOut.of(officer)
+@router.get("/officer/me", response_model=OfficerView)
+async def officer_me(
+    officer: Officer = Depends(current_officer), db: AsyncSession = Depends(get_session)
+) -> OfficerView:
+    return await officer_view(db, officer)
 
 
 # ---------------------------------------------------------------- citizens

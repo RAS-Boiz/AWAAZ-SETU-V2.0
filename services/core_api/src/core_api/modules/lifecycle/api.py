@@ -30,9 +30,9 @@ from awaaz_contracts.models import (
 )
 from core_api.db.models import Officer, Ticket, TicketEvent
 from core_api.db.session import get_session
-from core_api.modules.auth.deps import current_officer
+from core_api.modules.auth.deps import ticket_officer
 from core_api.modules.lifecycle.transitions import current_status, transition
-from core_api.modules.tickets.api import _summary, _summary_query
+from core_api.modules.tickets.api import _summary, _summary_query, visible_ticket
 from core_api.settings import settings
 
 router = APIRouter(tags=["lifecycle"])
@@ -78,11 +78,10 @@ def photo_url(key: str) -> str:
 async def upload_photo(
     ticket_id: uuid.UUID,
     file: UploadFile,
-    _: Officer = Depends(current_officer),
+    officer: Officer = Depends(ticket_officer),
     db: AsyncSession = Depends(get_session),
 ) -> PhotoUploaded:
-    if await db.get(Ticket, ticket_id) is None:
-        raise HTTPException(404, detail="ticket not found")
+    await visible_ticket(db, officer, ticket_id)
     body = await file.read(MAX_PHOTO_BYTES + 1)
     if len(body) > MAX_PHOTO_BYTES:
         raise HTTPException(413, detail="The photo must be under 8 MB")
@@ -121,13 +120,13 @@ def _status(value: str) -> TicketStatus:
 async def change_status(
     ticket_id: uuid.UUID,
     body: StatusChange,
-    officer: Officer = Depends(current_officer),
+    officer: Officer = Depends(ticket_officer),
     db: AsyncSession = Depends(get_session),
 ) -> TicketSummary:
     async with db.begin():
+        await visible_ticket(db, officer, ticket_id)
         ticket = await db.get(Ticket, ticket_id, with_for_update=True)
-        if ticket is None:
-            raise HTTPException(404, detail="ticket not found")
+        assert ticket is not None
         current = current_status(ticket)
         if not can_transition(current, body.status):
             raise HTTPException(
@@ -155,11 +154,13 @@ async def change_status(
 @router.get(
     "/tickets/{ticket_id}/events",
     response_model=list[TicketEventView],
-    dependencies=[Depends(current_officer)],
 )
 async def ticket_events(
-    ticket_id: uuid.UUID, db: AsyncSession = Depends(get_session)
+    ticket_id: uuid.UUID,
+    officer: Officer = Depends(ticket_officer),
+    db: AsyncSession = Depends(get_session),
 ) -> list[TicketEventView]:
+    await visible_ticket(db, officer, ticket_id)
     rows = await db.execute(
         select(TicketEvent, Officer.name)
         .outerjoin(Officer, Officer.id == TicketEvent.actor_officer_id)

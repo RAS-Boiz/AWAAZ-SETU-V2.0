@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { categoryColors, categoryLabels, statusStyle } from "./categories";
-import { api, API_URL, formatWhen, SignedOut, useOfficer, type Ticket } from "./officer";
+import { api, API_URL, formatWhen, roleLabels, SignedOut, useOfficer, worksTickets, type Ticket } from "./officer";
 import OfficerSignIn from "./officer-sign-in";
+import RoleNotice from "./role-notice";
+import { shortWard } from "./ward-picker";
 import { DueText, PriorityBadge } from "./ticket-badges";
 import { wardStatusLabel } from "./ward-label";
 
@@ -33,7 +35,7 @@ export default function Home() {
   const [wardNumber, setWardNumber] = useState("");
 
   useEffect(() => {
-    if (!officer) return;
+    if (!officer || !worksTickets(officer.role)) return;
     const controller = new AbortController();
     const filters = new URLSearchParams({ sort, limit: "200" });
     if (queue === "review") filters.set("needs_review", "true");
@@ -64,6 +66,10 @@ export default function Home() {
   if (officer === null) {
     return <OfficerSignIn apiUrl={API_URL} notice={notice} onSignedIn={(o) => { setError(null); signedIn(o); }} />;
   }
+  if (!worksTickets(officer.role)) {
+    return <RoleNotice officer={officer} what="Tickets are handled by ward officers" href="/callbacks" linkText="Go to the callbacks queue" onSignOut={() => void signOut()} />;
+  }
+  const wardOfficer = officer.role === "ward_officer";
 
   const urgentCount = tickets.filter((t) => t.priority !== "normal").length;
   const reviewCount = tickets.filter((t) => t.needs_review).length;
@@ -78,6 +84,13 @@ export default function Home() {
   return (
     <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
       <div className="mb-6 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm shadow-sm">
+        <p className="mr-auto text-slate-700">
+          {wardOfficer
+            ? officer.wards.length
+              ? <>Your wards: <strong className="text-navy-950">{officer.wards.map(shortWard).join("; ")}</strong></>
+              : <strong className="text-amber-800">No wards are assigned to you yet. Ask your administrator.</strong>
+            : <strong className="text-navy-950">{roleLabels[officer.role]}</strong>}
+        </p>
         <p className="text-slate-700">
           Signed in as <strong className="text-navy-950">{officer.name}</strong>{" "}
           <span className="text-slate-500">({officer.email})</span>
@@ -90,7 +103,9 @@ export default function Home() {
         <div>
           <p className="text-sm font-semibold uppercase tracking-wider text-navy-700">Officer workspace</p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight text-navy-950">Grievance tickets</h1>
-          <p className="mt-2 text-slate-600">Complaints filed by citizens through phone calls and the voice reporting page.</p>
+          <p className="mt-2 text-slate-600">
+            {wardOfficer ? "Complaints from your wards, filed through phone calls and the voice reporting page." : "Complaints filed by citizens through phone calls and the voice reporting page."}
+          </p>
         </div>
         <p className="flex items-center gap-2 text-sm text-slate-600" role="status">
           <span aria-hidden className={`h-2.5 w-2.5 rounded-full ${error ? "bg-rose-600" : "animate-pulse bg-tricolour-green"}`} />
@@ -132,8 +147,8 @@ export default function Home() {
         <label className="flex items-center gap-2">
           Jurisdiction
           <select value={areaFilter} onChange={(event) => { setAreaFilter(event.target.value); setWardNumber(""); }} className="rounded-md border border-slate-300 px-2 py-1">
-            <option value="">All complaints</option>
-            <option value="verification">Ward verification needed</option>
+            <option value="">{wardOfficer ? "All my wards" : "All complaints"}</option>
+            {!wardOfficer && <option value="verification">Ward not yet assigned</option>}
             {["Central", "East", "North", "South", "West"].map((corporation) => <option key={corporation} value={corporation}>Bengaluru {corporation}</option>)}
           </select>
         </label>
