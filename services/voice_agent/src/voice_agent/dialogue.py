@@ -305,8 +305,19 @@ def has_place_correction(text: str) -> bool:
     return any(
         marker in folded
         for marker in (
-            "not ", "isn't", "isnt", "no,", "no it is", "no it was", "actually",
-            "instead", "galat jagah", "nahi,", "nahin,", "गलत जगह", "नहीं,",
+            "not ",
+            "isn't",
+            "isnt",
+            "no,",
+            "no it is",
+            "no it was",
+            "actually",
+            "instead",
+            "galat jagah",
+            "nahi,",
+            "nahin,",
+            "गलत जगह",
+            "नहीं,",
         )
     )
 
@@ -720,8 +731,16 @@ class Dialogue:
         if self.stage == Stage.LOCATION and d.landmark is not None and d.landmark.kind == "area":
             folded = re.sub(r"[^\w\s]", "", text.casefold()).strip()
             if folded in {
-                "dont know", "do not know", "no idea", "only this area", "only the area",
-                "not sure", "pata nahi", "nahi pata", "maloom nahi", "mujhe nahi pata",
+                "dont know",
+                "do not know",
+                "no idea",
+                "only this area",
+                "only the area",
+                "not sure",
+                "pata nahi",
+                "nahi pata",
+                "maloom nahi",
+                "mujhe nahi pata",
             }:
                 d.landmark_detail = None
                 return True
