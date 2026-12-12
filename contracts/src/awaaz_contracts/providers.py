@@ -47,6 +47,8 @@ class GovernmentPortal(Protocol):
 class GeocodedPoint(BaseModel):
     lat: float
     lng: float
+    accuracy_m: float | None = None
+    confidence: float | None = None
 
 
 class Geocoder(Protocol):

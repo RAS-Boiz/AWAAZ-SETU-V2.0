@@ -20,7 +20,7 @@ class LocationActivity:
         try:
             complaint = await connection.fetchrow(
                 """
-                SELECT id, location_text
+                SELECT id, ticket_id, location_text
                 FROM complaints
                 WHERE ticket_id = $1 AND location IS NULL
                   AND location_source = 'none' AND location_text IS NOT NULL
@@ -37,7 +37,8 @@ class LocationActivity:
                 """
                 UPDATE complaints
                 SET location = ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography,
-                    location_source = 'geocoded'
+                    location_source = 'geocoded',
+                    location_accuracy_m = $5
                 WHERE id = $3 AND location IS NULL AND location_source = 'none'
                   AND location_text = $4
                 """,
@@ -45,6 +46,25 @@ class LocationActivity:
                 point.lat,
                 complaint["id"],
                 complaint["location_text"],
+                point.accuracy_m,
+            )
+            # Ticket.location may contain a rough area centre inserted at intake. Replace
+            # that fallback with the geocoder result, while never overriding a citizen GPS
+            # fix, map pin, or a later officer correction.
+            await connection.execute(
+                """
+                UPDATE tickets AS t
+                SET location = ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography
+                WHERE t.id = $3
+                  AND t.needs_review IS TRUE
+                  AND NOT EXISTS (
+                      SELECT 1 FROM complaints c
+                      WHERE c.ticket_id = t.id AND c.location_source IN ('gps', 'map_pin')
+                  )
+                """,
+                point.lng,
+                point.lat,
+                complaint["ticket_id"],
             )
         finally:
             await connection.close()

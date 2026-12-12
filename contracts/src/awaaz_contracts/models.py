@@ -251,6 +251,7 @@ class TicketSummary(BaseModel):
     lat: float | None = None
     lng: float | None = None
     location_source: LocationSource = LocationSource.NONE
+    location_accuracy_m: float | None = None
     priority: Priority = Priority.NORMAL
     department: str | None = None
     deadline_at: str | None = None

@@ -228,7 +228,16 @@ async def create_complaint(
                 location_source=(body.location_source or LocationSource.GPS)
                 if gps
                 else LocationSource.NONE,
-                location_accuracy_m=body.accuracy_m if gps else None,
+                # Curated coordinates are useful map fallbacks, not GPS-grade precision.
+                location_accuracy_m=(
+                    body.accuracy_m
+                    if gps
+                    else 1_500.0
+                    if landmark is not None and landmark.kind == "area"
+                    else 200.0
+                    if landmark is not None
+                    else None
+                ),
                 injury=body.injury,
                 emergency=body.emergency,
                 summary_en=body.summary_en or None,
