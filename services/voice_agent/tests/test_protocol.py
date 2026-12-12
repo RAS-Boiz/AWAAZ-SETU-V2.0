@@ -213,7 +213,7 @@ class Phone:
 
     async def say(self, ms: int = 600) -> None:
         """Speak, then stay quiet long enough for the agent to take the turn."""
-        await self.audio(loud(ms) + quiet(1000))
+        await self.audio(loud(ms) + quiet(agent.settings.utterance_silence_ms + 200))
 
     async def press(self, digit: str) -> None:
         await self.ws.send(json.dumps({"event": "dtmf", "dtmf": {"digit": digit}}))
@@ -249,13 +249,16 @@ async def test_whole_call_files_one_complaint_and_hangs_up(server, fakes, provid
         assert "Sony World Signal के पास" in fakes.spoken[1]  # the read-back
         await phone.press("1")
         await until(lambda: len(fakes.filed) == 1)
-        await phone.audio(quiet(1500))  # the goodbye plays, then the agent hangs up
+        await until(lambda: len(fakes.spoken) == 4)  # filed message + replay menu
+        await phone.press("2")  # decline replay and finish
+        await until(lambda: len(fakes.spoken) == 5)
+        await phone.audio(quiet(1500))  # goodbye plays, then the agent hangs up
         await asyncio.wait_for(phone.closed.wait(), 5)
     body = fakes.filed[0]
     assert body.session_id == "call1" and body.category == Category.WATER
     assert body.landmark_id == 9 and body.needs_review is False
     assert body.caller_phone == ("unknown" if provider is TelephonyProvider.VOBIZ else "+91")
-    assert "ए एस, एक शून्य शून्य पाँच" in fakes.spoken[-1]
+    assert any("ए एस, एक शून्य शून्य पाँच" in text for text in fakes.spoken)
     audio_event = "playAudio" if provider is TelephonyProvider.VOBIZ else "media"
     assert len(phone.events(audio_event)) > 0
     await until(lambda: len(fakes.uploads) == 1)  # the caller's audio, for officers
@@ -493,10 +496,13 @@ async def test_language_menu_then_the_whole_call_is_in_kannada(server, fakes, mo
         assert "ನೀರಿನ ಸಮಸ್ಯೆ" in fakes.spoken[6] and fakes.stt_langs == ["kn-IN"]
         await phone.press("1")
         await until(lambda: len(fakes.filed) == 1)
+        await until(lambda: len(fakes.spoken) == 9)  # filed message + replay menu
+        await phone.press("2")
+        await until(lambda: len(fakes.spoken) == 10)
         await phone.audio(quiet(1500))
         await asyncio.wait_for(phone.closed.wait(), 5)
     assert fakes.filed[0].lang == "kn-IN"
-    assert "ಎ ಎಸ್, ಒಂದು ಸೊನ್ನೆ ಸೊನ್ನೆ ಐದು" in fakes.spoken[-1]
+    assert any("ಎ ಎಸ್, ಒಂದು ಸೊನ್ನೆ ಸೊನ್ನೆ ಐದು" in text for text in fakes.spoken)
     assert set(fakes.spoken_langs[5:]) == {"kn-IN"}
 
 

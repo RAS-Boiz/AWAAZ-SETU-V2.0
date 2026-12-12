@@ -79,9 +79,11 @@ class Stage(StrEnum):
     LOCATION = "location"
     PICK_PLACE = "pick_place"  # several landmarks matched: keypad 1/2/3
     INJURY = "injury"
+    AMBULANCE = "ambulance"
     CONFIRM = "confirm"
     WHICH_WRONG = "which_wrong"  # the read-back was wrong: the place or the complaint?
     SUBMITTING = "submitting"  # waiting for the Core API (complaint or callback)
+    REPLAY = "replay"  # ticket saved; caller may hear the summary again
     DONE = "done"
 
 
@@ -303,10 +305,12 @@ class Draft:
     category: Category | None = None
     injury: bool | None = None
     emergency: bool = False
+    ambulance_requested: bool | None = None
     landmark_text: str | None = None  # the caller's words for the place
     landmark: LandmarkMatch | None = None  # the resolved place, if any
     summary_en: str = ""
     transcripts: list[str] = field(default_factory=list)
+    filed_summary: str = ""
 
 
 @dataclass
@@ -483,6 +487,15 @@ class Dialogue:
                 return self._decline()
             return self._missed()
 
+        if self.stage == Stage.AMBULANCE:
+            answer = yes_no(text)
+            if answer is None:
+                answer = {"1": True, "2": False}.get(spoken_digit(text) or "")
+            return self._set_ambulance(answer) if answer is not None else self._missed()
+
+        if self.stage == Stage.REPLAY:
+            return self.on_digit(spoken_digit(text) or "")
+
         if self.stage == Stage.WHICH_WRONG:
             if wants_cancel(text):
                 return self._cancel()
@@ -556,6 +569,17 @@ class Dialogue:
         if self.stage == Stage.INJURY and digit in ("1", "2"):
             self.draft.injury = digit == "1"
             return self._next()
+        if self.stage == Stage.AMBULANCE and digit in ("1", "2"):
+            return self._set_ambulance(digit == "1")
+        if self.stage == Stage.REPLAY:
+            if digit == "1":
+                return [
+                    Say("repeat_ticket", self.draft.filed_summary),
+                    Say("replay_options", self.p.REPLAY_OPTIONS),
+                ]
+            if digit == "2":
+                return self._finish_replay()
+            return [Say("replay_options", self.p.REPLAY_INVALID)]
         if self.stage == Stage.PICK_PLACE and digit.isdigit():
             n = int(digit)
             if 1 <= n <= len(self.choices):
@@ -570,6 +594,8 @@ class Dialogue:
         if self.stage in (Stage.SUBMITTING, Stage.DONE):
             return []
         self.silences += 1
+        if self.stage == Stage.REPLAY and self.silences >= 2:
+            return self._finish_replay()
         if self.stage == Stage.LANGUAGE:  # no choice: carry on in the default language
             return self._language_menu() if self.silences < 2 else self._greet(HINDI)
         if self.silences < 2:
@@ -580,6 +606,8 @@ class Dialogue:
         """The call went on too long: hand it to a person."""
         if self.stage in (Stage.SUBMITTING, Stage.DONE):
             return []
+        if self.stage == Stage.REPLAY:
+            return self._finish_replay()
         return self._human(CallbackReason.TOO_LONG)
 
     def on_submitted(self, created: ComplaintCreated, now: datetime | None = None) -> list[Action]:
@@ -588,8 +616,8 @@ class Dialogue:
             return self._end(Outcome.HUMAN_FALLBACK, text, key="callback_filed")
         if self.draft.emergency:
             text = emergency_filed_text(created, self.lang)
-            return self._end(Outcome.EMERGENCY, text, key="filed")
-        return self._end(Outcome.FILED, filed_text(created, now, self.lang), key="filed")
+            return self._offer_replay(Outcome.EMERGENCY, text, created)
+        return self._offer_replay(Outcome.FILED, filed_text(created, now, self.lang), created)
 
     def on_submit_failed(self) -> list[Action]:
         return self._end(Outcome.FAILED, self.p.FAILED)
@@ -605,7 +633,14 @@ class Dialogue:
         return CreateComplaint(
             session_id=session_id,
             caller_phone=caller,
-            transcript=" / ".join(d.transcripts),
+            transcript=" / ".join(
+                d.transcripts
+                + (
+                    [f"Ambulance assistance requested: {'yes' if d.ambulance_requested else 'no'}"]
+                    if d.ambulance_requested is not None
+                    else []
+                )
+            ),
             category=d.category or Category.OTHER,
             lang=self.lang,
             injury=bool(d.injury),
@@ -678,8 +713,40 @@ class Dialogue:
         self._take_place(text, understood, matches)
         if self.choices:  # several places matched: no time to ask; an officer places it
             d.landmark, self.choices = None, []
+        if d.injury is True:
+            self.stage = Stage.AMBULANCE
+            return [Say("emergency", self.p.EMERGENCY + self.p.ASK_AMBULANCE)]
         self.stage = Stage.SUBMITTING
         return [Say("emergency", self.p.EMERGENCY), Submit(needs_review=False)]
+
+    def _set_ambulance(self, requested: bool) -> list[Action]:
+        self.draft.ambulance_requested = requested
+        if requested:
+            self.draft.emergency = True
+        if self.draft.emergency:
+            self.stage = Stage.SUBMITTING
+            return [Submit(needs_review=False)]
+        return self._next()
+
+    def _offer_replay(
+        self, outcome: Outcome, filed_text_value: str, created: ComplaintCreated
+    ) -> list[Action]:
+        self.stage, self.outcome = Stage.REPLAY, outcome
+        d, p = self.draft, self.p
+        summary = ""
+        if d.category is not None:
+            summary = p.readback.format(
+                category=p.categories[d.category], place=self._place_words()
+            )
+            if d.injury:
+                summary += p.injured
+        d.filed_summary = summary + p.ticket.format(
+            spoken=spell_ticket(created.ticket_number, self.lang)
+        )
+        return [Say("filed", filed_text_value), Say("replay_options", self.p.REPLAY_OPTIONS)]
+
+    def _finish_replay(self) -> list[Action]:
+        return self._end(self.outcome or Outcome.FILED, self.p.thanks, key="thanks")
 
     def _language_menu(self) -> list[Action]:
         return [Say(f"language_{lang}", text, lang) for lang, text in LANGUAGE_MENU]
@@ -723,6 +790,9 @@ class Dialogue:
             self.stage = Stage.INJURY
             self._count(Stage.INJURY)
             return [self._ask("ask_injury", self.p.ASK_INJURY)]
+        if d.injury is True and d.ambulance_requested is None:
+            self.stage = Stage.AMBULANCE
+            return [Say("ask_ambulance", self.p.ASK_AMBULANCE)]
         self.stage = Stage.CONFIRM
         tail = self.p.CONFIRM_KEYS + self.p.CHANGE
         summary = self._readback()[: -len(tail)]
@@ -744,6 +814,8 @@ class Dialogue:
             Stage.CATEGORY_MENU: self.p.CATEGORY_MENU,
             Stage.LOCATION: self.p.ASK_LOCATION,
             Stage.INJURY: self.p.ASK_INJURY,
+            Stage.AMBULANCE: self.p.ASK_AMBULANCE,
+            Stage.REPLAY: self.p.REPLAY_OPTIONS,
             Stage.PICK_PLACE: self._choices_text(),
             Stage.CONFIRM: self._readback(),
             Stage.WHICH_WRONG: self.p.WHICH_WRONG,
