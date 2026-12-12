@@ -18,6 +18,23 @@ DEFAULT_LANGUAGE = HINDI
 # Spoken as transcribed; the others are transcribed to English.
 TRANSCRIBED_AS_SPOKEN = {HINDI, ENGLISH}
 
+LOCATION_DETAIL_PROMPTS = {
+    ENGLISH: "Which nearby road, junction, building or bus stop is it by? The area is {area}. "
+    "If you only know the area, say so.",
+    HINDI: "इस इलाके में पास की सड़क, चौराहा, इमारत या बस स्टॉप बताइए। इलाका {area} है। "
+    "अगर आपको सिर्फ इलाका पता है, तो वही बताइए।",
+    KANNADA: "ಈ ಪ್ರದೇಶದಲ್ಲಿ ಹತ್ತಿರದ ರಸ್ತೆ, ಜಂಕ್ಷನ್, ಕಟ್ಟಡ ಅಥವಾ ಬಸ್ ನಿಲ್ದಾಣವನ್ನು ತಿಳಿಸಿ. "
+    "ಪ್ರದೇಶ {area}. ಈ ಪ್ರದೇಶ ಮಾತ್ರ ಗೊತ್ತಿದ್ದರೆ ಅದನ್ನೇ ಹೇಳಿ.",
+    TAMIL: "இந்தப் பகுதியில் அருகிலுள்ள சாலை, சந்திப்பு, கட்டிடம் அல்லது பேருந்து நிறுத்தத்தைச் சொல்லுங்கள். "
+    "பகுதி {area}. பகுதி மட்டும் தெரிந்தால் அதையே சொல்லுங்கள்.",
+    TELUGU: "ఈ ప్రాంతంలో దగ్గరలోని రోడ్డు, కూడలి, భవనం లేదా బస్ స్టాప్ చెప్పండి. "
+    "ప్రాంతం {area}. ప్రాంతం మాత్రమే తెలిస్తే అదే చెప్పండి.",
+}
+
+
+def location_detail_prompt(lang: str, area: str) -> str:
+    return LOCATION_DETAIL_PROMPTS.get(lang, LOCATION_DETAIL_PROMPTS[HINDI]).format(area=area)
+
 
 def supported(lang: str | None) -> str | None:
     """The supported language for a code like "kn-IN" or "kn", else None."""
