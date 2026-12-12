@@ -77,3 +77,16 @@ def test_without_a_key_it_says_so(monkeypatch):
     monkeypatch.setattr(speech.settings, "speech_team_token", "")
     r = TestClient(speech.app).post("/phone/is-place", json={"text": "x"})
     assert r.status_code == 503
+
+
+def test_a_re_ask_names_only_what_is_missing_and_english_stays_english(sarvam):
+    calls, replies = sarvam
+    replies.append(chat({"reply": "What kind of problem is it?"}))
+    r = TestClient(speech.app).post(
+        "/phone/reply",
+        json={"language": "en-IN", "purpose": "not_understood", "need": "issue"},
+    )
+    assert r.status_code == 200
+    system, user = calls[0]["messages"]
+    assert "never Hindi or Hinglish" in system["content"]
+    assert "Do NOT ask where it is" in json.loads(user["content"])["need"]

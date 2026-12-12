@@ -115,6 +115,7 @@ async def reply(
     lang: str,
     caller_said: str = "",
     known: dict[str, str | bool | None] | None = None,
+    need: str = "",
 ) -> str:
     """The next line worded by the AI; the caller falls back to the script's line on error."""
     async with _speech(settings.ai_timeout_s) as c:
@@ -126,6 +127,7 @@ async def reply(
                 "question": question,
                 "caller_said": caller_said[:1000],
                 "known": known or {},
+                "need": need,
             },
         )
         r.raise_for_status()

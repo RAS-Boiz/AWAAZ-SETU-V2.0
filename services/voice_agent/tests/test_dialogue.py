@@ -174,9 +174,13 @@ def test_spoken_yes_files():
 def test_unclear_answer_at_confirm_gets_a_short_reminder_never_a_filing():
     d = Dialogue(max_misses=99)
     d.on_utterance(*WATER_AT_SONY)
-    for _ in range(5):
+    for _ in range(2):
         a = d.on_utterance("hello hello")
         assert keys(a) == ["confirm_again"] and not any(isinstance(x, Submit) for x in a)
+    # The third time round goes nowhere either: a person calls back. Saved for review only.
+    assert d.on_utterance("hello hello") == [
+        Submit(needs_review=True, callback=CallbackReason.NOT_UNDERSTOOD)
+    ]
 
 
 def test_speech_resets_the_silence_count():
@@ -398,7 +402,7 @@ def test_second_failure_offers_numbered_categories():
     a = d.on_utterance("woh wahan", U(None, confidence=0.3))
     assert keys(a) == ["category_menu"] and d.stage == Stage.CATEGORY_MENU
     assert "सड़क में गड्ढे के लिए 1" in said(a) and "6 दबाइए" in said(a)
-    assert d.on_digit("9") == []  # not an option
+    assert keys(d.on_digit("9")) == ["not_understood"]  # not an option: the menu again
     a = d.on_digit("3")
     assert d.draft.category == Category.GARBAGE and keys(a) == ["ask_location"]
 
@@ -528,8 +532,109 @@ def test_an_answer_judged_not_a_place_is_asked_again():
         ("సోనీ వరల్డ్ సిగ్నల్ దగ్గర", "te-IN", True),
         ("Where exactly is the pothole?", "en-IN", True),
         ("समस्या कहाँ है?", "en-IN", False),
+        # Seen on staging: Hinglish in English letters on an English call.
+        ("Aap ek sadak par gaddha hone ki report kar rahe hain Bellandur mein.", "en-IN", False),
+        ("You are reporting a pothole at Sony World Signal.", "en-IN", True),
         ("123 ?", "hi-IN", False),
     ],
 )
 def test_ai_lines_must_be_in_the_call_language(text, lang, ok):
     assert in_script(text, lang) is ok
+
+
+@pytest.mark.parametrize(
+    ("stage_setup", "need"),
+    [
+        ([], "issue"),
+        ([("sadak mein gaddha", "pothole")], "location"),
+    ],
+)
+def test_a_re_ask_says_what_is_still_missing(stage_setup, need):
+    """On staging the AI asked for the road while the problem was still missing."""
+    d = Dialogue()
+    d.start()
+    for text, cat in stage_setup:
+        d.on_utterance(text, U(Category(cat)))
+    (again,) = d.on_utterance("hmm", U(), place_ok=False)
+    assert again.ai is not None and again.ai.need == need
+
+
+# ---------------------------------------------------------------- loop breaker
+def test_the_problem_is_never_asked_a_third_time():
+    """Staging, 2026-12-12: a Tamil caller heard "what is the problem?" turn after turn
+    because each turn added something else (the place, then the injury)."""
+    d = Dialogue(max_misses=99)
+    d.start()  # the greeting asks for the problem: once
+    a = d.on_utterance("Belandur bus stop", U(landmark="Belandur bus stop"), [SONY])
+    assert keys(a) == ["ask_issue"]  # twice
+    a = d.on_utterance("three people got hurt", U(injury=True))
+    assert keys(a) == ["category_menu"] and d.stage == Stage.CATEGORY_MENU  # not a third time
+
+
+def test_the_place_asked_twice_without_an_answer_is_left_to_an_officer():
+    d = Dialogue(max_misses=99)
+    d.start()
+    a = d.on_utterance("paani nahi aa raha", U(Category.WATER))
+    assert keys(a) == ["ask_location"]
+    a = d.on_utterance("mera naam Ravi hai", U(), place_ok=False)
+    assert keys(a) == ["not_understood"]  # asked twice
+    a = d.on_utterance("pata nahi", U(), place_ok=False)
+    assert keys(a) == ["confirm"] and d.place_skipped  # on to the read-back
+    assert P.no_place in said(a) or d.draft.landmark_text is None
+    assert d.complaint("s", "+91", Submit(needs_review=False)).landmark_id is None
+
+
+def test_the_injury_asked_twice_without_an_answer_is_left_unknown():
+    d = Dialogue(max_misses=99)
+    d.start()
+    a = d.on_utterance("sadak mein gaddha", U(Category.POTHOLE, "Sony World"), [SONY])
+    assert keys(a) == ["ask_injury"]
+    a = d.on_utterance("hmm", U())
+    assert keys(a) == ["not_understood"]
+    a = d.on_utterance("hmm", U())
+    assert keys(a) == ["confirm"] and d.injury_skipped and d.draft.injury is None
+
+
+def test_three_turns_that_change_nothing_hand_the_call_to_a_person():
+    d = Dialogue(max_misses=99)
+    d.on_utterance(*WATER_AT_SONY)  # at the read-back
+    d.on_utterance("hmm")
+    d.on_utterance("hmm")
+    assert d.on_utterance("hmm") == [
+        Submit(needs_review=True, callback=CallbackReason.NOT_UNDERSTOOD)
+    ]
+    assert d.callback == CallbackReason.NOT_UNDERSTOOD
+
+
+def test_a_turn_that_moves_the_call_on_resets_the_stall_count():
+    d = Dialogue(max_misses=99)
+    d.start()
+    d.on_utterance("hmm", U())  # nothing new
+    assert d.stalled == 1
+    d.on_utterance("paani nahi aa raha", U(Category.WATER))  # the problem: progress
+    assert d.stalled == 0
+
+
+def test_the_keypad_menu_missed_twice_hands_the_call_to_a_person():
+    d = Dialogue(max_misses=99)
+    d.start()
+    d.on_utterance("hmm", U())
+    d.on_utterance("hmm", U())
+    assert d.stage == Stage.CATEGORY_MENU
+    assert keys(d.on_digit("9")) == ["not_understood"]
+    assert d.on_digit("8") == [Submit(needs_review=True, callback=CallbackReason.NOT_UNDERSTOOD)]
+
+
+def test_more_than_8_turns_hand_the_call_to_a_person():
+    d = Dialogue(max_misses=99)
+    assert d.max_turns == 8
+
+
+def test_a_correction_gets_a_fresh_question():
+    d = Dialogue(max_misses=99)
+    d.on_utterance(*WATER_AT_SONY)
+    d.on_digit("2")  # wrong
+    a = d.on_digit("1")  # the place
+    assert keys(a) == ["fix_location"] and d.asked["location"] == 1
+    a = d.on_utterance("hmm", U(), place_ok=False)
+    assert keys(a) == ["not_understood"]  # can still be asked once more

@@ -230,26 +230,37 @@ PHONE_GUIDANCE: dict[str, str] = {
         "no, or press 1 for yes and 2 for no."
     ),
     "not_understood": (
-        "The caller's last words did not answer the question in `question`. Say in a few kind "
-        "words what you still need and why, then ask again more clearly, with a short example "
-        "answer. If they said they don't know, reassure them and ask for the road or area "
-        "instead. If they gave their name, thank them by name and ask again."
+        "The caller's last words did not give `need`. Acknowledge them in a few kind words, "
+        "then ask again, more clearly, for `need` and nothing else, with a short example. "
+        "If they said they don't know the place, reassure them and ask for the road or area."
     ),
     "confirm": (
         "Say back the complaint in one short sentence, using only `known`: the problem and the "
         "place, and that someone was hurt or nobody was hurt only when `injured` is true or "
-        "false (when it is null, say nothing about injuries). Begin with the call language's "
-        "own words for 'you are reporting'. Write only that one statement, ending with a full "
-        "stop. Do not ask anything, and do not mention confirming, keys, or yes and no."
+        "false (when it is null, say nothing about injuries). Begin with 'you are reporting', "
+        "said in the call language. Write only that one statement, ending with a full stop. "
+        "Do not ask anything, and do not mention confirming, keys, or yes and no."
     ),
     "fix_issue": "The caller said the problem was wrong. Ask them to tell the problem again.",
     "fix_location": "The caller said the place was wrong. Ask them where it is again.",
 }
 
 
+PHONE_NEEDS: dict[str, str] = {
+    "issue": (
+        "what kind of problem it is (for example a pothole, no water supply, garbage, a "
+        "streetlight, a blocked drain or flooding). Do NOT ask where it is"
+    ),
+    "location": "where the problem is: a landmark, road or area",
+    "injury": "whether anyone was hurt (yes or no)",
+    "confirm": "whether the complaint said back to them is correct",
+}
+
+
 class PhoneReplyRequest(BaseModel):
     language: str = "hi-IN"
     purpose: PhonePurpose
+    need: Literal["", "issue", "location", "injury", "confirm"] = ""
     question: str = Field(default="", max_length=1000)  # the script's own line, for meaning
     caller_said: str = Field(default="", max_length=1000)
     known: dict[str, str | bool | None] = Field(default_factory=dict)
@@ -303,7 +314,13 @@ async def phone_reply(request: PhoneReplyRequest) -> PhoneReply:
     system = (
         "You are the voice of Awaaz Setu, a phone line where citizens of Bengaluru report civic "
         "problems. Your words are read aloud by text-to-speech on a phone call. "
-        f"Write ONLY in {language}. Sound like a warm, polite person, not a machine: 1 or 2 "
+        f"Write ONLY in {language}"
+        + (
+            " (English words only: never Hindi or Hinglish written in English letters)"
+            if request.language == "en-IN"
+            else ""
+        )
+        + ". Sound like a warm, polite person, not a machine: 1 or 2 "
         "short sentences, at most 30 words, plain spoken words, no lists, symbols or emoji. "
         "When the caller just said something, react to it briefly and naturally (do not repeat "
         "it word for word, and add no details they did not give). "
@@ -321,7 +338,10 @@ async def phone_reply(request: PhoneReplyRequest) -> PhoneReply:
         "required": ["reply"],
         "additionalProperties": False,
     }
-    user = json.dumps(request.model_dump(exclude={"language"}), ensure_ascii=False)
+    fields = request.model_dump(exclude={"language", "need"})
+    if request.need:
+        fields["need"] = PHONE_NEEDS[request.need]
+    user = json.dumps(fields, ensure_ascii=False)
     try:
         content = await _sarvam_json(system, user, schema, max_tokens=220)
         reply = PhoneReply.model_validate_json(content)

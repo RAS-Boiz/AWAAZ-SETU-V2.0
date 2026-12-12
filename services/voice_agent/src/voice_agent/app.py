@@ -257,7 +257,7 @@ async def wording(call: Call, action: Say, lang: str) -> tuple[str, bool]:
         return action.text, False
     try:
         line = await services.reply(
-            ai.purpose, ai.question, lang, call.last_heard, call.dialogue.known()
+            ai.purpose, ai.question, lang, call.last_heard, call.dialogue.known(), ai.need
         )
     except Exception as exc:
         log.warning("ai reply failed: session=%s prompt=%s error=%s", call.session, action.key, exc)

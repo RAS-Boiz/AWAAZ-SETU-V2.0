@@ -7,6 +7,7 @@ finding the place work the same for every language; only what the caller hears d
 The Kannada, Tamil and Telugu lines need a native speaker's check before a public launch.
 """
 
+import re
 from dataclasses import dataclass, field
 
 from awaaz_contracts.models import CallbackReason, Category
@@ -35,6 +36,13 @@ _SCRIPTS = {
 }
 
 
+_HINGLISH = {
+    "aap", "aapka", "aapki", "hai", "hain", "kar", "rahe", "raha", "rahi", "mein", "ka", "ki",
+    "ko", "nahi", "nahin", "kya", "kahan", "kripya", "batayein", "bataiye", "haan", "ji",
+    "gaddha", "sadak", "paani", "pani", "logon", "chot", "lagi", "hone", "ek", "par",
+}  # fmt: skip
+
+
 def in_script(text: str, lang: str) -> bool:
     """Written in `lang`'s script? Guards AI-worded lines that drift into another language
     (asked for Kannada, a model once answered in Hindi). Place names in English letters are
@@ -42,7 +50,9 @@ def in_script(text: str, lang: str) -> bool:
     letters = [c for c in text if c.isalpha()]
     latin = [c for c in letters if c.isascii()]
     if lang == ENGLISH:
-        return bool(letters) and len(latin) >= 0.9 * len(letters)
+        # Hindi in English letters ("Aap ... kar rahe hain") passed the letter check once.
+        words = set(re.findall(r"[a-z]+", text.casefold()))
+        return bool(letters) and len(latin) >= 0.9 * len(letters) and len(words & _HINGLISH) < 2
     low, high = _SCRIPTS.get(lang, _SCRIPTS[HINDI])
     native = [c for c in letters if not c.isascii()]
     ours = sum(low <= c <= high for c in native)

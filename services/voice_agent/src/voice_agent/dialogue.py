@@ -15,8 +15,11 @@ Rules (sprint plan, §6):
 - Not understood twice -> numbered category options on the keypad.
 - A wrong read-back -> "is the place wrong or the complaint?" -> only that is asked again,
   at most twice.
+- Loop breaker: the same question is never asked a third time (the problem -> keypad menu;
+  the place or the injury -> skipped, an officer completes it); three turns in a row that
+  change nothing, more than 8 turns, or the keypad menu missed twice -> human fallback.
 - Human fallback (not understood, two silences, still wrong after two corrections, the Core
-  API down, the call too long): "our staff will call you within 30 minutes". What the caller
+  API down, the call too long, a loop): "our staff will call you within 30 minutes". What the caller
   said is saved as a needs-review complaint for an officer, with a callback logged; if
   nothing usable was said, only the callback is logged.
 """
@@ -55,6 +58,9 @@ CATEGORY_CONFIDENCE = 0.6  # /understand caps very short sentences at 0.5: ask a
 MAX_CHOICES = 3
 MAX_CORRECTIONS = 2
 ISSUE_MISSES_BEFORE_MENU = 2
+MAX_ASKS = 2  # the problem, the place or the injury is never asked a third time
+MAX_STALLED = 3  # caller turns in a row that change nothing -> a person calls back
+MAX_MENU_MISSES = 2  # the keypad menu not answered twice -> a person calls back
 # Keypad menu order (P.CATEGORY_MENU says the same numbers).
 MENU = [
     Category.POTHOLE,
@@ -100,6 +106,7 @@ class AiLine:
     purpose: str  # ask_issue, ask_location, ask_injury, not_understood, confirm, fix_*
     question: str  # the script's line without the tail: the meaning to keep
     tail: str = ""
+    need: str = ""  # not_understood: what is still missing (issue, location, injury, confirm)
 
 
 @dataclass(frozen=True)
@@ -305,7 +312,7 @@ class Draft:
 @dataclass
 class Dialogue:
     max_misses: int = 4  # not understood, in total, before the human fallback
-    max_turns: int = 12  # caller utterances, before the human fallback
+    max_turns: int = 8  # caller utterances, before the human fallback
     lang: str = HINDI  # what the caller hears (and the complaint's language)
     choose_language: bool = False  # intake calls start with the language menu
     stage: Stage = Stage.ISSUE
@@ -316,6 +323,11 @@ class Dialogue:
     issue_misses: int = 0  # misses at "what is the problem": the second opens the keypad menu
     turns: int = 0
     corrections: int = 0  # "the place / the complaint was wrong" so far
+    asked: dict[str, int] = field(default_factory=dict)  # times each question was asked
+    stalled: int = 0  # caller turns in a row that changed nothing
+    menu_misses: int = 0
+    place_skipped: bool = False  # asked twice without a place: an officer places it
+    injury_skipped: bool = False  # asked twice without an answer: left unknown
     callback: CallbackReason | None = None  # set when the human fallback started
     outcome: Outcome | None = None
 
@@ -371,6 +383,10 @@ class Dialogue:
             "misses": self.misses,
             "silences": self.silences,
             "corrections": self.corrections,
+            "asked": self.asked,
+            "stalled": self.stalled,
+            "place_skipped": self.place_skipped,
+            "injury_skipped": self.injury_skipped,
             "callback": self.callback.value if self.callback else None,
             "outcome": self.outcome.value if self.outcome else None,
             "draft": {**d, "category": d["category"].value if d["category"] else None},
@@ -381,6 +397,7 @@ class Dialogue:
         if self.choose_language:
             self.stage = Stage.LANGUAGE
             return self._language_menu()
+        self.asked = {Stage.ISSUE.value: 1}  # the greeting asks for the problem
         return [Say("greeting", self.p.GREETING)]
 
     def on_language(self, text: str, detected: str | None = None) -> list[Action]:
@@ -410,6 +427,40 @@ class Dialogue:
         text = " ".join(text.split())
         if self.stage == Stage.LANGUAGE:
             return self.on_language(text)
+        before = self._progress()
+        actions = self._utterance(text, understood, matches, place_ok)
+        if not text or self.stage in (Stage.SUBMITTING, Stage.DONE):
+            return actions
+        if self._progress() != before:
+            self.stalled = 0
+            return actions
+        self.stalled += 1
+        if self.stalled >= MAX_STALLED:  # going round in circles: a person takes over
+            return self._human(CallbackReason.NOT_UNDERSTOOD)
+        return actions
+
+    def _progress(self) -> tuple[Any, ...]:
+        """What the call has established: a turn that leaves this unchanged went nowhere."""
+        d = self.draft
+        return (
+            self.stage,
+            d.category,
+            d.landmark_text,
+            d.landmark.landmark_id if d.landmark else None,
+            d.injury,
+            tuple(m.landmark_id for m in self.choices),
+            self.place_skipped,
+            self.injury_skipped,
+            self.corrections,
+        )
+
+    def _utterance(
+        self,
+        text: str,
+        understood: UnderstandResult | None,
+        matches: list[LandmarkMatch] | None,
+        place_ok: bool,
+    ) -> list[Action]:
         if self.stage in (Stage.SUBMITTING, Stage.DONE) or not text:
             return []  # noise or an empty transcript: keep listening
         self.silences = 0
@@ -497,9 +548,11 @@ class Dialogue:
                 return self._cancel()
             part = {"1": "place", "2": "issue"}.get(digit)
             return self._fix(part) if part else []
-        if self.stage == Stage.CATEGORY_MENU and digit.isdigit() and 1 <= int(digit) <= len(MENU):
-            self.draft.category = MENU[int(digit) - 1]
-            return self._next()
+        if self.stage == Stage.CATEGORY_MENU:
+            if digit.isdigit() and 1 <= int(digit) <= len(MENU):
+                self.draft.category = MENU[int(digit) - 1]
+                return self._next()
+            return self._missed()
         if self.stage == Stage.INJURY and digit in ("1", "2"):
             self.draft.injury = digit == "1"
             return self._next()
@@ -635,6 +688,7 @@ class Dialogue:
         """Language chosen: from here on everything is in it."""
         self.lang, self.stage = lang, Stage.ISSUE
         self.misses = self.silences = self.turns = 0
+        self.asked = {Stage.ISSUE.value: 1}  # the greeting asks for the problem
         return [Say("greeting", self.p.GREETING)]
 
     def _choose(self, match: LandmarkMatch) -> list[Action]:
@@ -646,23 +700,39 @@ class Dialogue:
         d = self.draft
         self.silences = 0
         if d.category is None:
-            if self.stage == Stage.CATEGORY_MENU:
+            if self.stage == Stage.CATEGORY_MENU or self._asked_enough(Stage.ISSUE):
+                self.stage = Stage.CATEGORY_MENU
                 return [Say("category_menu", self.p.CATEGORY_MENU)]
             self.stage = Stage.ISSUE
+            self._count(Stage.ISSUE)
             return [self._ask("ask_issue", self.p.ASK_ISSUE)]
         if self.choices:
             self.stage = Stage.PICK_PLACE
             return [Say("pick_place", self._choices_text())]
-        if d.landmark is None and d.landmark_text is None:
+        if d.landmark is None and d.landmark_text is None and not self.place_skipped:
+            if self._asked_enough(Stage.LOCATION):
+                self.place_skipped = True  # filed without a place: an officer places it
+                return self._next()
             self.stage = Stage.LOCATION
+            self._count(Stage.LOCATION)
             return [self._ask("ask_location", self.p.ASK_LOCATION)]
-        if d.category in INJURY_RELEVANT and d.injury is None:
+        if d.category in INJURY_RELEVANT and d.injury is None and not self.injury_skipped:
+            if self._asked_enough(Stage.INJURY):
+                self.injury_skipped = True  # left unknown
+                return self._next()
             self.stage = Stage.INJURY
+            self._count(Stage.INJURY)
             return [self._ask("ask_injury", self.p.ASK_INJURY)]
         self.stage = Stage.CONFIRM
         tail = self.p.CONFIRM_KEYS + self.p.CHANGE
         summary = self._readback()[: -len(tail)]
         return [Say("confirm", summary + tail, ai=AiLine("confirm", summary, tail))]
+
+    def _count(self, stage: Stage) -> None:
+        self.asked[stage.value] = self.asked.get(stage.value, 0) + 1
+
+    def _asked_enough(self, stage: Stage) -> bool:
+        return self.asked.get(stage.value, 0) >= MAX_ASKS
 
     def _ask(self, key: str, text: str) -> Say:
         return Say(key, text, ai=AiLine(key, text))
@@ -685,16 +755,34 @@ class Dialogue:
             return self._human(CallbackReason.NOT_UNDERSTOOD)
         if self.stage == Stage.CONFIRM:  # a short reminder, not the whole read-back again
             tail = self.p.CONFIRM_AGAIN + self.p.CHANGE
-            ai = AiLine("not_understood", self.p.NOT_UNDERSTOOD + self.p.CONFIRM_AGAIN, tail)
+            ai = AiLine(
+                "not_understood", self.p.NOT_UNDERSTOOD + self.p.CONFIRM_AGAIN, tail, "confirm"
+            )
             return [Say("confirm_again", self.p.NOT_UNDERSTOOD + tail, ai=ai)]
+        if self.stage == Stage.CATEGORY_MENU:
+            self.menu_misses += 1
+            if self.menu_misses >= MAX_MENU_MISSES:
+                return self._human(CallbackReason.NOT_UNDERSTOOD)
         if self.stage == Stage.ISSUE:
             self.issue_misses += 1
-            if self.issue_misses >= ISSUE_MISSES_BEFORE_MENU:
+            if self.issue_misses >= ISSUE_MISSES_BEFORE_MENU or self._asked_enough(Stage.ISSUE):
                 self.stage = Stage.CATEGORY_MENU
                 return [Say("category_menu", self.p.NOT_UNDERSTOOD + self.p.CATEGORY_MENU)]
+            self._count(Stage.ISSUE)
+        if self.stage == Stage.LOCATION:
+            if self._asked_enough(Stage.LOCATION):
+                self.place_skipped = True
+                return self._next()
+            self._count(Stage.LOCATION)
+        if self.stage == Stage.INJURY:
+            if self._asked_enough(Stage.INJURY):
+                self.injury_skipped = True
+                return self._next()
+            self._count(Stage.INJURY)
         text = self.p.NOT_UNDERSTOOD + self._question()
         if self.stage in (Stage.ISSUE, Stage.LOCATION, Stage.INJURY):  # no keypad options
-            return [Say("not_understood", text, ai=AiLine("not_understood", text))]
+            need = {Stage.ISSUE: "issue", Stage.LOCATION: "location"}.get(self.stage, "injury")
+            return [Say("not_understood", text, ai=AiLine("not_understood", text, need=need))]
         return [Say("not_understood", text)]
 
     def _human(self, reason: CallbackReason) -> list[Action]:
@@ -722,10 +810,13 @@ class Dialogue:
         self.choices = []
         if part == "place":
             d.landmark_text, d.landmark = None, None
-            self.stage = Stage.LOCATION
+            self.stage, self.place_skipped = Stage.LOCATION, False
+            self.asked[Stage.LOCATION.value] = 1  # a fresh question, asked once now
             return [self._ask("fix_location", self.p.FIX_LOCATION)]
         d.category, d.summary_en, d.injury = None, "", None
-        self.stage = Stage.ISSUE
+        self.stage, self.injury_skipped = Stage.ISSUE, False
+        self.asked[Stage.ISSUE.value] = 1
+        self.asked.pop(Stage.INJURY.value, None)
         return [self._ask("fix_issue", self.p.FIX_ISSUE)]
 
     def _cancel(self) -> list[Action]:
