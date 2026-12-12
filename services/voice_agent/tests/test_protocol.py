@@ -70,22 +70,32 @@ class Fakes:
         self.understand_delay_s = 0.0
         self.understand_failures = 0  # how many /understand calls fail first
         self.verify_answers: list[tuple[str, VerifyResponse, str]] = []
+        self.spoken_langs: list[str] = []  # the language of each synthesised text
+        self.stt_langs: list[str] = []  # the language each utterance was transcribed in
+        self.detected = ""  # the language speech-to-text hears at the language menu
 
 
 @pytest.fixture
 def fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
     f = Fakes()
 
-    async def transcribe(audio: bytes) -> str:
+    async def transcribe(audio: bytes, lang: str = "hi-IN") -> str:
+        f.stt_langs.append(lang)
         return f.heard.pop(0) if f.heard else ""
 
-    async def speak(text: str) -> bytes:
+    async def detect_language(audio: bytes) -> tuple[str, str]:
+        return (f.heard.pop(0) if f.heard else ""), f.detected
+
+    async def speak(text: str, lang: str = "hi-IN") -> bytes:
         f.spoken.append(text)
+        f.spoken_langs.append(lang)
         if f.tts_down:
             raise RuntimeError("speech_ai down")
         return b"\x01\x00" * (f.tts_ms * 8)
 
-    async def understand(text: str, collected: dict[str, object]) -> UnderstandResult:
+    async def understand(
+        text: str, collected: dict[str, object], lang: str = "hi-IN"
+    ) -> UnderstandResult:
         await asyncio.sleep(f.understand_delay_s)
         if f.understand_failures:
             f.understand_failures -= 1
@@ -131,6 +141,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
         ("verify_context", verify_context),
         ("verify_response", verify_response),
         ("transcribe", transcribe),
+        ("detect_language", detect_language),
         ("speak", speak),
         ("understand", understand),
         ("resolve", resolve),
@@ -141,6 +152,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
     ]:
         monkeypatch.setattr(services, name, fn)
     monkeypatch.setattr(agent.settings, "no_input_ms", 1500)
+    monkeypatch.setattr(agent.settings, "language_menu", False)  # see the language tests
     return f
 
 
@@ -456,3 +468,45 @@ async def test_verify_call_press_2_sends_disputed_and_hangs_up(server, fakes):
     ]
     assert "फिर से खोल दी गई" in fakes.spoken[-1]
     assert fakes.filed == []  # a verify call never files a complaint
+
+
+async def test_language_menu_then_the_whole_call_is_in_kannada(server, fakes, monkeypatch):
+    """Kannada 1: the greeting and read-back are Kannada, speech-to-text translates to English."""
+    monkeypatch.setattr(agent.settings, "language_menu", True)
+    fakes.heard += ["Water is not coming near Sony World signal"]
+    fakes.understood += [U(Category.WATER, "Sony World signal")]
+    fakes.places += [[SONY]]
+    async with websockets.connect(url(server, "kn1", TelephonyProvider.VOBIZ)) as ws:
+        phone = Phone(ws, TelephonyProvider.VOBIZ)
+        await phone.start()
+        await until(lambda: len(fakes.spoken) == 5)  # the menu, each line in its language
+        assert fakes.spoken_langs == ["kn-IN", "hi-IN", "en-IN", "ta-IN", "te-IN"]
+        await phone.audio(quiet(300))
+        await phone.press("1")
+        await until(lambda: len(fakes.spoken) == 6)
+        assert fakes.spoken_langs[5] == "kn-IN" and "ಆವಾಜ್ ಸೇತುಗೆ ಸ್ವಾಗತ" in fakes.spoken[5]
+        await phone.audio(quiet(300))
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 7)
+        assert "ನೀರಿನ ಸಮಸ್ಯೆ" in fakes.spoken[6] and fakes.stt_langs == ["kn-IN"]
+        await phone.press("1")
+        await until(lambda: len(fakes.filed) == 1)
+        await phone.audio(quiet(1500))
+        await asyncio.wait_for(phone.closed.wait(), 5)
+    assert fakes.filed[0].lang == "kn-IN"
+    assert "ಎ ಎಸ್, ಒಂದು ಸೊನ್ನೆ ಸೊನ್ನೆ ಐದು" in fakes.spoken[-1]
+    assert set(fakes.spoken_langs[5:]) == {"kn-IN"}
+
+
+async def test_caller_can_say_the_language(server, fakes, monkeypatch):
+    monkeypatch.setattr(agent.settings, "language_menu", True)
+    fakes.heard += ["English please"]
+    async with websockets.connect(url(server, "en1", TelephonyProvider.VOBIZ)) as ws:
+        phone = Phone(ws, TelephonyProvider.VOBIZ)
+        await phone.start()
+        await until(lambda: len(fakes.spoken) == 5)
+        await phone.audio(quiet(300))
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 6)
+    assert fakes.spoken[5].startswith("Hello, welcome to Awaaz Setu")
+    assert fakes.spoken_langs[5] == "en-IN"

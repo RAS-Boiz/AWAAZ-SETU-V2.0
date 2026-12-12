@@ -195,6 +195,9 @@ async def _template(db: AsyncSession, key: TemplateKey, lang: str) -> str:
     raise LookupError(f"no template {key.value}")
 
 
+CALL_LANGUAGES = {"hi-IN", "en-IN", "kn-IN", "ta-IN", "te-IN"}
+
+
 async def context_for_session(db: AsyncSession, session_id: str) -> VerifyContext | None:
     call = await db.get(CallSession, session_id)
     if call is None or call.notification_id is None:
@@ -203,8 +206,8 @@ async def context_for_session(db: AsyncSession, session_id: str) -> VerifyContex
     ticket = await db.get(Ticket, n.ticket_id) if n else None
     if n is None or ticket is None:
         return None
-    # Hindi only on calls for now: the agent's speech recognition and replies are Hindi.
-    lang = "hi-IN"
+    # The language the citizen last reported in; the agent speaks these five.
+    lang = n.lang if n.lang in CALL_LANGUAGES else "hi-IN"
     return VerifyContext(
         notification_id=n.id,
         ticket_number=f"AS-{ticket.number}",

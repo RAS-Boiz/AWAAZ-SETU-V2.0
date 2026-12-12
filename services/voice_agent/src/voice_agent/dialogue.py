@@ -37,6 +37,16 @@ from awaaz_contracts.models import (
     UnderstandResult,
     VerifyResponse,
 )
+from voice_agent.lang import (
+    HI,
+    HINDI,
+    LANGUAGE_MENU,
+    LANGUAGE_NAMES,
+    LANGUAGES,
+    Prompts,
+    prompts,
+    supported,
+)
 
 # Categories where the department needs to know whether someone was hurt (same as /understand).
 INJURY_RELEVANT = {Category.POTHOLE, Category.DRAIN, Category.GARBAGE}
@@ -56,6 +66,7 @@ MENU = [
 
 
 class Stage(StrEnum):
+    LANGUAGE = "language"  # intake calls: Kannada 1, Hindi 2, English 3, Tamil 4, Telugu 5
     ISSUE = "issue"  # what is the problem (the greeting asks for the problem and the place)
     CATEGORY_MENU = "category_menu"  # not understood twice: keypad 1-6
     LOCATION = "location"
@@ -84,6 +95,7 @@ class Outcome(StrEnum):
 class Say:
     key: str  # prompt name: for logs and to pick a recorded clip if speech synthesis fails
     text: str
+    lang: str | None = None  # None: the call's language
 
 
 @dataclass(frozen=True)
@@ -114,145 +126,105 @@ class Answer:
 Action = Say | Submit | RequestCallback | Answer | Hangup
 
 
-# ---------------------------------------------------------------- what the caller hears (hi-IN)
-class P:
-    GREETING = "नमस्ते, आवाज़ सेतु में आपका स्वागत है। कृपया अपनी समस्या बताइए, और बताइए कि वह कहाँ है।"
-    ASK_ISSUE = "कृपया बताइए, क्या समस्या है? जैसे सड़क में गड्ढा, पानी, कचरा, स्ट्रीट लाइट या नाली।"
-    CATEGORY_MENU = (
-        "कृपया बटन दबाकर बताइए। सड़क में गड्ढे के लिए 1, पानी के लिए 2, कचरे के लिए 3, "
-        "स्ट्रीट लाइट के लिए 4, नाली के लिए 5, और किसी दूसरी समस्या के लिए 6 दबाइए।"
-    )
-    ASK_LOCATION = "यह समस्या कहाँ है? पास की कोई जानी-मानी जगह बताइए, जैसे कोई सिग्नल, मंदिर या बस स्टॉप।"
-    ASK_INJURY = (
-        "क्या इस समस्या की वजह से किसी को चोट लगी है? "
-        "हाँ के लिए 1 दबाइए, नहीं के लिए 2 दबाइए, या बोलकर बताइए।"
-    )
-    NOT_HEARD = "माफ़ कीजिए, मुझे आपकी आवाज़ नहीं आई। "
-    NOT_UNDERSTOOD = "माफ़ कीजिए, मैं ठीक से समझ नहीं पाया। "
-    ONE_SECOND = "एक सेकंड।"
-    EMERGENCY = "यह आपातकाल है। तुरंत 112 पर कॉल कीजिए। हम आपकी शिकायत अभी दर्ज कर रहे हैं।"
-    WHICH_WRONG = (
-        "क्या गलत है, जगह या शिकायत? जगह के लिए 1 दबाइए, शिकायत के लिए 2 दबाइए, रद्द करने के लिए 3 दबाइए।"
-    )
-    FIX_ISSUE = "ठीक है। आपकी समस्या क्या है? फिर से बताइए।"
-    FIX_LOCATION = "ठीक है। यह समस्या कहाँ है? पास की कोई जानी-मानी जगह फिर से बताइए।"
-    CONFIRM_KEYS = "अगर यह सही है, तो 1 दबाइए या हाँ बोलिए। "
-    CHANGE = "बदलने के लिए 2 दबाइए।"
-    CONFIRM_AGAIN = "सही है तो 1 दबाइए। "
-    CALLBACK = "हमारा कर्मचारी 30 मिनट में आपको कॉल करेगा। "
-    CANCELLED = "ठीक है, आपकी शिकायत दर्ज नहीं की गई है। धन्यवाद।"
-    FAILED = (
-        "माफ़ कीजिए, तकनीकी समस्या के कारण आपकी शिकायत दर्ज नहीं हो पाई। कृपया थोड़ी देर बाद फिर से कॉल करें।"
-    )
+# ---------------------------------------------------------------- what the caller hears
+# Every line lives in lang.py, per language. Hindi names kept for existing callers.
+P = HI
+CALLBACK_INTRO = HI.callback_intro
+CATEGORY_HI = HI.categories
+DEPARTMENT_HI = HI.departments
+DIGITS_HI = HI.digits
 
 
-# Why we're handing over, said before P.CALLBACK.
-CALLBACK_INTRO = {
-    CallbackReason.NOT_UNDERSTOOD: "माफ़ कीजिए, मैं आपकी पूरी बात समझ नहीं पाया। ",
-    CallbackReason.SILENCE: "माफ़ कीजिए, मुझे आपकी आवाज़ नहीं आ रही है। ",
-    CallbackReason.CORRECTIONS: "माफ़ कीजिए, मैं आपकी शिकायत ठीक से दर्ज नहीं कर पाया। ",
-    CallbackReason.SYSTEM_ERROR: "माफ़ कीजिए, अभी हमारे सिस्टम में दिक्कत है। ",
-    CallbackReason.TOO_LONG: "माफ़ कीजिए, कॉल बहुत लंबी हो गई है। ",
-}
-
-CATEGORY_HI = {
-    Category.POTHOLE: "सड़क में गड्ढा",
-    Category.WATER: "पानी की समस्या",
-    Category.GARBAGE: "कचरा",
-    Category.STREETLIGHT: "स्ट्रीट लाइट खराब",
-    Category.DRAIN: "नाली की समस्या",
-    Category.OTHER: "अन्य समस्या",
-}
-# Routing departments (core_api routing SEED) as the caller should hear them.
-DEPARTMENT_HI = {
-    "Roads": "सड़क विभाग",
-    "Water Supply (BWSSB)": "जल आपूर्ति विभाग",
-    "Solid Waste Management": "कचरा प्रबंधन विभाग",
-    "Electrical": "बिजली विभाग",
-    "Storm Water Drains": "नाला विभाग",
-    "Grievance Cell": "शिकायत विभाग",
-}
-DIGITS_HI = ["शून्य", "एक", "दो", "तीन", "चार", "पाँच", "छह", "सात", "आठ", "नौ"]
-
-
-def spell_ticket(number: str) -> str:
+def spell_ticket(number: str, lang: str = HINDI) -> str:
     """ "AS-1005" -> "ए एस, एक शून्य शून्य पाँच": digit by digit, so it can be written down."""
-    digits = " ".join(DIGITS_HI[int(c)] for c in number if c.isdigit())
-    return f"ए एस, {digits}"
+    p = prompts(lang)
+    digits = " ".join(p.digits[int(c)] for c in number if c.isdigit())
+    return f"{p.ticket_prefix}, {digits}"
 
 
-def within_words(deadline: datetime | None, now: datetime) -> str | None:
+def within_words(deadline: datetime | None, now: datetime, lang: str = HINDI) -> str | None:
     """ "2 दिन के अंदर" / "36 घंटे के अंदर"; None when there's no deadline or it has passed."""
     if deadline is None:
         return None
     hours = math.ceil((deadline - now).total_seconds() / 3600)
     if hours <= 0:
         return None
+    p = prompts(lang)
     if hours <= 48 and hours % 24:
-        return f"{hours} घंटे के अंदर"
-    return f"{round(hours / 24)} दिन के अंदर"
+        return p.hours.format(n=hours)
+    return p.days.format(n=round(hours / 24))
 
 
-def routing_text(department: str, deadline: datetime | None, now: datetime) -> str:
+def department_words(department: str, lang: str = HINDI) -> str:
+    return prompts(lang).departments.get(department, department)
+
+
+def routing_text(
+    department: str, deadline: datetime | None, now: datetime, lang: str = HINDI
+) -> str:
     if not department:
         return ""
-    text = f"यह शिकायत {DEPARTMENT_HI.get(department, department)} को भेजी गई है। "
-    if within := within_words(deadline, now):
-        text += f"इसे {within} हल किया जाना है। "
+    p = prompts(lang)
+    text = p.routed.format(department=department_words(department, lang))
+    if within := within_words(deadline, now, lang):
+        text += p.deadline.format(within=within)
     return text
 
 
-def filed_text(created: ComplaintCreated, now: datetime | None = None) -> str:
+def filed_text(created: ComplaintCreated, now: datetime | None = None, lang: str = HINDI) -> str:
     """Ticket number (twice), how many people reported it, the department and the deadline."""
     now = now or datetime.now(UTC)
-    spoken = spell_ticket(created.ticket_number)
-    if created.is_duplicate:
-        head = (
-            "यह समस्या पहले से दर्ज है, और आपकी शिकायत उसमें जोड़ दी गई है। "
-            f"अब तक {created.reporter_count} लोगों ने इसकी शिकायत की है। "
-        )
-    else:
-        head = "आपकी शिकायत दर्ज हो गई है। "
-    route = routing_text(created.department, created.deadline_at, now)
-    return f"{head}{route}आपका टिकट नंबर है: {spoken}। फिर से: {spoken}। धन्यवाद।"
+    p = prompts(lang)
+    spoken = spell_ticket(created.ticket_number, lang)
+    head = p.duplicate.format(count=created.reporter_count) if created.is_duplicate else p.filed
+    route = routing_text(created.department, created.deadline_at, now, lang)
+    return head + route + p.ticket.format(spoken=spoken)
 
 
-def emergency_filed_text(created: ComplaintCreated) -> str:
-    spoken = spell_ticket(created.ticket_number)
-    return (
-        f"आपकी आपातकालीन शिकायत दर्ज हो गई है। टिकट नंबर है: {spoken}। "
-        "अगर किसी की जान को खतरा है, तो अभी 112 पर कॉल कीजिए। धन्यवाद।"
-    )
+def emergency_filed_text(created: ComplaintCreated, lang: str = HINDI) -> str:
+    return prompts(lang).emergency_filed.format(spoken=spell_ticket(created.ticket_number, lang))
 
 
-def callback_text(reason: CallbackReason, ticket_number: str | None = None) -> str:
-    text = CALLBACK_INTRO[reason]
+def callback_text(
+    reason: CallbackReason, ticket_number: str | None = None, lang: str = HINDI
+) -> str:
+    p = prompts(lang)
+    text = p.callback_intro[reason]
     if ticket_number:
-        text += f"आपकी बात रिकॉर्ड हो गई है, टिकट नंबर है: {spell_ticket(ticket_number)}। "
-    return text + P.CALLBACK + "धन्यवाद।"
+        text += p.recorded.format(spoken=spell_ticket(ticket_number, lang))
+    return text + p.CALLBACK + p.thanks
 
 
 # ---------------------------------------------------------------- yes / no from speech
 _NO = {
     "नहीं", "नही", "ना", "नो", "गलत", "मत",
-    "nahi", "nahin", "nai", "na", "no", "nope", "galat", "mat", "wrong",
+    "nahi", "nahin", "nai", "na", "no", "nope", "galat", "mat", "wrong", "not", "incorrect",
+    "ಇಲ್ಲ", "ಬೇಡ", "ತಪ್ಪು", "illa", "beda", "tappu",
+    "இல்லை", "வேண்டாம்", "தவறு", "illai", "vendam", "thavaru",
+    "కాదు", "లేదు", "వద్దు", "తప్పు", "kaadu", "kadu", "ledu", "vaddu",
 }  # fmt: skip
 _YES = {
     "हाँ", "हां", "हा", "हाँजी", "हांजी", "जी", "सही", "ठीक", "बिल्कुल", "ओके", "यस", "हम्म",
     "haan", "han", "ha", "haanji", "ji", "sahi", "theek", "thik", "bilkul", "ok", "okay", "yes",
+    "yeah", "yep", "correct", "right", "fixed", "done",
+    "ಹೌದು", "ಸರಿ", "houdu", "haudu", "sari",
+    "ஆமாம்", "ஆம்", "சரி", "aamaam", "aamam", "aam", "seri",
+    "అవును", "సరే", "avunu", "sare",
 }  # fmt: skip
 _CANCEL = {"रद्द", "कैंसिल", "कैंसल", "cancel", "radd"}
 _DONT_KNOW = ("पता नहीं", "पता नही", "मालूम नहीं", "pata nahi", "pata nahin", "maloom nahi",
               "malum nahi", "don't know", "dont know")  # fmt: skip
-_PLACE_WORDS = ("जगह", "जगा", "लोकेशन", "पता गलत", "jagah", "jaga", "place", "location")
-_ISSUE_WORDS = ("शिकायत", "समस्या", "प्रॉब्लम", "shikayat", "samasya", "problem", "complaint")
+_PLACE_WORDS = ("जगह", "जगा", "लोकेशन", "पता गलत", "jagah", "jaga", "place", "location", "address")
+_ISSUE_WORDS = (
+    "शिकायत", "समस्या", "प्रॉब्लम", "shikayat", "samasya", "problem", "complaint", "issue",
+)  # fmt: skip
 _DIGIT_WORDS = {
-    "1": ("1", "एक", "ek"),
-    "2": ("2", "दो", "do"),
-    "3": ("3", "तीन", "teen"),
-    "4": ("4", "चार", "char", "chaar"),
-    "5": ("5", "पाँच", "पांच", "panch", "paanch"),
-    "6": ("6", "छह", "छः", "छे", "chhah", "chhe"),
+    "1": ("1", "एक", "ek", "one", "ಒಂದು", "ஒன்று", "ఒకటి"),
+    "2": ("2", "दो", "do", "two", "ಎರಡು", "இரண்டு", "రెండు"),
+    "3": ("3", "तीन", "teen", "three", "ಮೂರು", "மூன்று", "మూడు"),
+    "4": ("4", "चार", "char", "chaar", "four", "ನಾಲ್ಕು", "நான்கு", "నాలుగు"),
+    "5": ("5", "पाँच", "पांच", "panch", "paanch", "five", "ಐದು", "ஐந்து", "ఐదు"),
+    "6": ("6", "छह", "छः", "छे", "chhah", "chhe", "six", "ಆರು", "ஆறு", "ఆరు"),
 }
 
 
@@ -284,6 +256,18 @@ def spoken_digit(text: str) -> str | None:
     return said.pop() if len(said) == 1 else None
 
 
+def chosen_language(text: str) -> str | None:
+    """ "Kannada" / "ಕನ್ನಡ" / "मुझे हिंदी चाहिए" / "3" -> a supported language, else None."""
+    folded = text.casefold()
+    named = {lang for lang, names in LANGUAGE_NAMES.items() if any(n in folded for n in names)}
+    if len(named) == 1:
+        return named.pop()
+    digit = spoken_digit(text)
+    if digit and 1 <= int(digit) <= len(LANGUAGES):
+        return LANGUAGES[int(digit) - 1]
+    return None
+
+
 def which_wrong(text: str) -> str | None:
     """ "place" / "issue" for "जगह गलत है" / "शिकायत गलत है"; None when unclear."""
     folded = text.casefold()
@@ -310,6 +294,8 @@ class Draft:
 class Dialogue:
     max_misses: int = 4  # not understood, in total, before the human fallback
     max_turns: int = 12  # caller utterances, before the human fallback
+    lang: str = HINDI  # what the caller hears (and the complaint's language)
+    choose_language: bool = False  # intake calls start with the language menu
     stage: Stage = Stage.ISSUE
     draft: Draft = field(default_factory=Draft)
     choices: list[LandmarkMatch] = field(default_factory=list)
@@ -320,6 +306,10 @@ class Dialogue:
     corrections: int = 0  # "the place / the complaint was wrong" so far
     callback: CallbackReason | None = None  # set when the human fallback started
     outcome: Outcome | None = None
+
+    @property
+    def p(self) -> Prompts:
+        return prompts(self.lang)
 
     # -- what the runner asks before feeding an utterance
     def needs_understanding(self) -> bool:
@@ -352,6 +342,7 @@ class Dialogue:
             "landmark": draft.landmark.model_dump() if draft.landmark else None,
         }
         return {
+            "lang": self.lang,
             "stage": self.stage.value,
             "turns": self.turns,
             "misses": self.misses,
@@ -364,7 +355,25 @@ class Dialogue:
 
     # -- events
     def start(self) -> list[Action]:
-        return [Say("greeting", P.GREETING)]
+        if self.choose_language:
+            self.stage = Stage.LANGUAGE
+            return self._language_menu()
+        return [Say("greeting", self.p.GREETING)]
+
+    def on_language(self, text: str, detected: str | None = None) -> list[Action]:
+        """The caller answered the language menu by voice: a language's name or number, or
+        failing that the language speech-to-text heard them speak."""
+        text = " ".join(text.split())
+        if self.stage != Stage.LANGUAGE or not text:
+            return []
+        self.turns += 1
+        chosen = chosen_language(text) or supported(detected)
+        if chosen is None:
+            self.misses += 1
+            if self.misses >= 2:
+                return self._greet(HINDI)
+            return self._language_menu()
+        return self._greet(chosen)
 
     def on_utterance(
         self,
@@ -373,6 +382,8 @@ class Dialogue:
         matches: list[LandmarkMatch] | None = None,
     ) -> list[Action]:
         text = " ".join(text.split())
+        if self.stage == Stage.LANGUAGE:
+            return self.on_language(text)
         if self.stage in (Stage.SUBMITTING, Stage.DONE) or not text:
             return []  # noise or an empty transcript: keep listening
         self.silences = 0
@@ -449,6 +460,10 @@ class Dialogue:
 
     def on_digit(self, digit: str) -> list[Action]:
         self.silences = 0
+        if self.stage == Stage.LANGUAGE:
+            if digit.isdigit() and 1 <= int(digit) <= len(LANGUAGES):
+                return self._greet(LANGUAGES[int(digit) - 1])
+            return self._language_menu()
         if self.stage == Stage.CONFIRM:
             return self._submit() if digit == "1" else self._decline() if digit == "2" else []
         if self.stage == Stage.WHICH_WRONG:
@@ -476,8 +491,10 @@ class Dialogue:
         if self.stage in (Stage.SUBMITTING, Stage.DONE):
             return []
         self.silences += 1
+        if self.stage == Stage.LANGUAGE:  # no choice: carry on in the default language
+            return self._language_menu() if self.silences < 2 else self._greet(HINDI)
         if self.silences < 2:
-            return [Say("not_heard", P.NOT_HEARD + self._question())]
+            return [Say("not_heard", self.p.NOT_HEARD + self._question())]
         return self._human(CallbackReason.SILENCE)
 
     def on_timeout(self) -> list[Action]:
@@ -488,18 +505,21 @@ class Dialogue:
 
     def on_submitted(self, created: ComplaintCreated, now: datetime | None = None) -> list[Action]:
         if self.callback is not None:
-            text = callback_text(self.callback, created.ticket_number)
+            text = callback_text(self.callback, created.ticket_number, self.lang)
             return self._end(Outcome.HUMAN_FALLBACK, text, key="callback_filed")
         if self.draft.emergency:
-            return self._end(Outcome.EMERGENCY, emergency_filed_text(created), key="filed")
-        return self._end(Outcome.FILED, filed_text(created, now), key="filed")
+            text = emergency_filed_text(created, self.lang)
+            return self._end(Outcome.EMERGENCY, text, key="filed")
+        return self._end(Outcome.FILED, filed_text(created, now, self.lang), key="filed")
 
     def on_submit_failed(self) -> list[Action]:
-        return self._end(Outcome.FAILED, P.FAILED)
+        return self._end(Outcome.FAILED, self.p.FAILED)
 
     def on_callback_logged(self) -> list[Action]:
         assert self.callback is not None
-        return self._end(Outcome.CALLBACK, callback_text(self.callback), key="callback")
+        return self._end(
+            Outcome.CALLBACK, callback_text(self.callback, lang=self.lang), key="callback"
+        )
 
     def complaint(self, session_id: str, caller: str, submit: Submit) -> CreateComplaint:
         d = self.draft
@@ -508,7 +528,7 @@ class Dialogue:
             caller_phone=caller,
             transcript=" / ".join(d.transcripts),
             category=d.category or Category.OTHER,
-            lang="hi-IN",
+            lang=self.lang,
             injury=bool(d.injury),
             emergency=d.emergency,
             summary_en=d.summary_en,
@@ -572,7 +592,16 @@ class Dialogue:
         if self.choices:  # several places matched: no time to ask; an officer places it
             d.landmark, self.choices = None, []
         self.stage = Stage.SUBMITTING
-        return [Say("emergency", P.EMERGENCY), Submit(needs_review=False)]
+        return [Say("emergency", self.p.EMERGENCY), Submit(needs_review=False)]
+
+    def _language_menu(self) -> list[Action]:
+        return [Say(f"language_{lang}", text, lang) for lang, text in LANGUAGE_MENU]
+
+    def _greet(self, lang: str) -> list[Action]:
+        """Language chosen: from here on everything is in it."""
+        self.lang, self.stage = lang, Stage.ISSUE
+        self.misses = self.silences = self.turns = 0
+        return [Say("greeting", self.p.GREETING)]
 
     def _choose(self, match: LandmarkMatch) -> list[Action]:
         self.draft.landmark, self.choices = match, []
@@ -584,45 +613,47 @@ class Dialogue:
         self.silences = 0
         if d.category is None:
             if self.stage == Stage.CATEGORY_MENU:
-                return [Say("category_menu", P.CATEGORY_MENU)]
+                return [Say("category_menu", self.p.CATEGORY_MENU)]
             self.stage = Stage.ISSUE
-            return [Say("ask_issue", P.ASK_ISSUE)]
+            return [Say("ask_issue", self.p.ASK_ISSUE)]
         if self.choices:
             self.stage = Stage.PICK_PLACE
             return [Say("pick_place", self._choices_text())]
         if d.landmark is None and d.landmark_text is None:
             self.stage = Stage.LOCATION
-            return [Say("ask_location", P.ASK_LOCATION)]
+            return [Say("ask_location", self.p.ASK_LOCATION)]
         if d.category in INJURY_RELEVANT and d.injury is None:
             self.stage = Stage.INJURY
-            return [Say("ask_injury", P.ASK_INJURY)]
+            return [Say("ask_injury", self.p.ASK_INJURY)]
         self.stage = Stage.CONFIRM
         return [Say("confirm", self._readback())]
 
     def _question(self) -> str:
         """The current question again (after silence or a miss)."""
         return {
-            Stage.ISSUE: P.ASK_ISSUE,
-            Stage.CATEGORY_MENU: P.CATEGORY_MENU,
-            Stage.LOCATION: P.ASK_LOCATION,
-            Stage.INJURY: P.ASK_INJURY,
+            Stage.ISSUE: self.p.ASK_ISSUE,
+            Stage.CATEGORY_MENU: self.p.CATEGORY_MENU,
+            Stage.LOCATION: self.p.ASK_LOCATION,
+            Stage.INJURY: self.p.ASK_INJURY,
             Stage.PICK_PLACE: self._choices_text(),
             Stage.CONFIRM: self._readback(),
-            Stage.WHICH_WRONG: P.WHICH_WRONG,
-        }.get(self.stage, P.ASK_ISSUE)
+            Stage.WHICH_WRONG: self.p.WHICH_WRONG,
+        }.get(self.stage, self.p.ASK_ISSUE)
 
     def _missed(self) -> list[Action]:
         self.misses += 1
         if self.misses >= self.max_misses:
             return self._human(CallbackReason.NOT_UNDERSTOOD)
         if self.stage == Stage.CONFIRM:  # a short reminder, not the whole read-back again
-            return [Say("confirm_again", P.NOT_UNDERSTOOD + P.CONFIRM_AGAIN + P.CHANGE)]
+            return [
+                Say("confirm_again", self.p.NOT_UNDERSTOOD + self.p.CONFIRM_AGAIN + self.p.CHANGE)
+            ]
         if self.stage == Stage.ISSUE:
             self.issue_misses += 1
             if self.issue_misses >= ISSUE_MISSES_BEFORE_MENU:
                 self.stage = Stage.CATEGORY_MENU
-                return [Say("category_menu", P.NOT_UNDERSTOOD + P.CATEGORY_MENU)]
-        return [Say("not_understood", P.NOT_UNDERSTOOD + self._question())]
+                return [Say("category_menu", self.p.NOT_UNDERSTOOD + self.p.CATEGORY_MENU)]
+        return [Say("not_understood", self.p.NOT_UNDERSTOOD + self._question())]
 
     def _human(self, reason: CallbackReason) -> list[Action]:
         """Hand the call to a person: save what we have for review and log a callback."""
@@ -639,7 +670,7 @@ class Dialogue:
         if self.corrections >= MAX_CORRECTIONS:
             return self._human(CallbackReason.CORRECTIONS)
         self.stage, self.silences = Stage.WHICH_WRONG, 0
-        return [Say("which_wrong", P.WHICH_WRONG)]
+        return [Say("which_wrong", self.p.WHICH_WRONG)]
 
     def _fix(self, part: str) -> list[Action]:
         """Forget only the wrong part and ask for it again."""
@@ -650,38 +681,35 @@ class Dialogue:
         if part == "place":
             d.landmark_text, d.landmark = None, None
             self.stage = Stage.LOCATION
-            return [Say("fix_location", P.FIX_LOCATION)]
+            return [Say("fix_location", self.p.FIX_LOCATION)]
         d.category, d.summary_en, d.injury = None, "", None
         self.stage = Stage.ISSUE
-        return [Say("fix_issue", P.FIX_ISSUE)]
+        return [Say("fix_issue", self.p.FIX_ISSUE)]
 
     def _cancel(self) -> list[Action]:
-        return self._end(Outcome.CANCELLED, P.CANCELLED, key="cancelled")
+        return self._end(Outcome.CANCELLED, self.p.CANCELLED, key="cancelled")
 
     def _end(self, outcome: Outcome, text: str, key: str | None = None) -> list[Action]:
         self.stage, self.outcome = Stage.DONE, outcome
         return [Say(key or outcome.value, text), Hangup(outcome)]
 
     def _place_words(self) -> str:
-        d = self.draft
+        d, p = self.draft, self.p
         if d.landmark is not None:
-            return (
-                f"{d.landmark.name} इलाके में"
-                if d.landmark.kind == "area"
-                else (f"{d.landmark.name} के पास")
-            )
-        return f"जगह: {d.landmark_text}" if d.landmark_text else "जगह नहीं बताई गई"
+            words = p.in_area if d.landmark.kind == "area" else p.near
+            return words.format(name=d.landmark.name)
+        return p.place_said.format(text=d.landmark_text) if d.landmark_text else p.no_place
 
     def _readback(self) -> str:
-        d = self.draft
-        parts = [f"मैंने आपकी शिकायत ऐसे समझी है: {CATEGORY_HI[d.category or Category.OTHER]}, "]
-        parts.append(f"{self._place_words()}। ")
+        d, p = self.draft, self.p
+        category = p.categories[d.category or Category.OTHER]
+        text = p.readback.format(category=category, place=self._place_words())
         if d.injury:
-            parts.append("किसी को चोट लगी है। ")
-        return "".join(parts) + P.CONFIRM_KEYS + P.CHANGE
+            text += p.injured
+        return text + p.CONFIRM_KEYS + p.CHANGE
 
     def _choices_text(self) -> str:
         options = " ".join(
-            f"{m.name} के लिए {i} दबाइए।" for i, m in enumerate(self.choices, start=1)
+            self.p.choice.format(name=m.name, i=i) for i, m in enumerate(self.choices, start=1)
         )
-        return f"आप कौन सी जगह की बात कर रहे हैं? {options} इनमें से कोई नहीं, तो 0 दबाइए।"
+        return self.p.choices.format(options=options)

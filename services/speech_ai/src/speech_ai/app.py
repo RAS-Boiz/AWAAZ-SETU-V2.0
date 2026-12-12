@@ -280,8 +280,13 @@ async def transcribe(
     audio: Annotated[UploadFile, File()],
     language: str | None = Form(default=None),
     context: str | None = Form(default=None),
+    mode: Literal["transcribe", "translate"] | None = Form(default=None),
 ) -> Transcription:
-    """Prefer Sarvam Saaras when configured; otherwise use local faster-whisper."""
+    """Prefer Sarvam Saaras when configured; otherwise use local faster-whisper.
+
+    mode=translate returns English whatever was spoken (the phone agent uses it for
+    Kannada, Tamil and Telugu callers); mode=transcribe returns the language as spoken.
+    """
     suffix = Path(audio.filename or "audio.wav").suffix or ".wav"
     data = await audio.read(settings.max_audio_bytes + 1)
     if not data:
@@ -294,8 +299,8 @@ async def transcribe(
         if settings.sarvam_api_key:
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(25.0, connect=3.0)) as client:
-                    transcription_data = {"model": "saaras:v4", "mode": "transcribe"}
-                    if bengaluru_location:
+                    transcription_data = {"model": "saaras:v4", "mode": mode or "transcribe"}
+                    if bengaluru_location and mode is None:
                         transcription_data["mode"] = "codemix"
                         transcription_data["keyterms"] = json.dumps(
                             SPEECH_KEYTERMS, ensure_ascii=False
@@ -326,9 +331,10 @@ async def transcribe(
                         )
                     response.raise_for_status()
                     result = response.json()
+                    heard = result.get("language_code") or language or "unknown"
                     return Transcription(
                         text=str(result.get("transcript", "")).strip(),
-                        language=str(result.get("language_code") or language or "unknown"),
+                        language=str("en-IN" if mode == "translate" else heard),
                         language_probability=1.0,
                         duration_seconds=0.0,
                         provider="sarvam-saaras-v4",
@@ -346,6 +352,7 @@ async def transcribe(
                     language=(
                         language.split("-")[0] if language and language != "unknown" else None
                     ),
+                    task="translate" if mode == "translate" else "transcribe",
                     vad_filter=True,
                     beam_size=1,
                     hotwords=", ".join(SPEECH_KEYTERMS) if bengaluru_location else None,

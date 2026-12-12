@@ -9,7 +9,6 @@ from dataclasses import dataclass
 
 from awaaz_contracts.models import LandmarkMatch, UnderstandResult, VerifyContext, VerifyResponse
 from voice_agent.dialogue import (
-    DEPARTMENT_HI,
     Action,
     Answer,
     Dialogue,
@@ -20,25 +19,26 @@ from voice_agent.dialogue import (
     spoken_digit,
     yes_no,
 )
+from voice_agent.lang import HI, HINDI, prompts, supported
 
 
 class VP:
-    """What a verify call says (hi-IN). The opening comes from message_templates."""
+    """What a verify call says in Hindi (lang.py has every language). The opening comes
+    from message_templates, in the citizen's language."""
 
-    REPEAT = "माफ़ कीजिए, मैं समझ नहीं पाया। "
-    NOT_HEARD = "माफ़ कीजिए, मुझे आपकी आवाज़ सुनाई नहीं दी। "
-    THANKS_FIXED = "धन्यवाद, आपकी पुष्टि दर्ज हो गई है। नमस्ते।"
-    THANKS_NOT_FIXED = (
-        "धन्यवाद, यह बताने के लिए। आपकी शिकायत फिर से खोल दी गई है, "
-        "और अधिकारी को इसकी सूचना दे दी गई है। नमस्ते।"
-    )
-    LATER = "कोई बात नहीं, हम आपको बाद में फिर से कॉल करेंगे। नमस्ते।"
-    ERROR = "माफ़ कीजिए, अभी आपका जवाब दर्ज नहीं हो पाया। हम आपको बाद में फिर से कॉल करेंगे। नमस्ते।"
+    REPEAT = HI.v_repeat
+    NOT_HEARD = HI.v_not_heard
+    THANKS_FIXED = HI.v_thanks_fixed
+    THANKS_NOT_FIXED = HI.v_thanks_not_fixed
+    LATER = HI.v_later
+    ERROR = HI.v_error
 
 
 def opening(ctx: VerifyContext) -> str:
-    department = DEPARTMENT_HI.get(ctx.department, ctx.department or "विभाग")
-    intro = ctx.intro.replace("{ticket}", spell_ticket(ctx.ticket_number)).replace(
+    lang = supported(ctx.lang) or HINDI
+    p = prompts(lang)
+    department = p.departments.get(ctx.department, ctx.department or p.v_department)
+    intro = ctx.intro.replace("{ticket}", spell_ticket(ctx.ticket_number, lang)).replace(
         "{department}", department
     )
     return f"{intro} {ctx.question}"
@@ -57,7 +57,8 @@ class VerifyDialogue(Dialogue):
 
     def start(self) -> list[Action]:
         if self.context is None:  # the Core API didn't know this call
-            return self._end(Outcome.FAILED, VP.ERROR, "verify_error")
+            return self._end(Outcome.FAILED, self.p.v_error, "verify_error")
+        self.lang = supported(self.context.lang) or HINDI
         return [Say("verify_ask", opening(self.context))]
 
     def on_utterance(
@@ -74,7 +75,7 @@ class VerifyDialogue(Dialogue):
         if answer is None and (digit := spoken_digit(text)) in ("1", "2"):
             answer = digit == "1"
         if answer is None:
-            return self._verify_miss(VP.REPEAT)
+            return self._verify_miss(self.p.v_repeat)
         return self._answer(answer)
 
     def on_digit(self, digit: str) -> list[Action]:
@@ -82,25 +83,25 @@ class VerifyDialogue(Dialogue):
             return []
         if digit in ("1", "2"):
             return self._answer(digit == "1")
-        return self._verify_miss(VP.REPEAT)
+        return self._verify_miss(self.p.v_repeat)
 
     def on_silence(self) -> list[Action]:
         if self.stage in (Stage.SUBMITTING, Stage.DONE):
             return []
-        return self._verify_miss(VP.NOT_HEARD)
+        return self._verify_miss(self.p.v_not_heard)
 
     def on_timeout(self) -> list[Action]:
         if self.stage in (Stage.SUBMITTING, Stage.DONE):
             return []
-        return self._end(Outcome.NO_ANSWER, VP.LATER, "verify_later")
+        return self._end(Outcome.NO_ANSWER, self.p.v_later, "verify_later")
 
     def on_answer_saved(self, response: VerifyResponse) -> list[Action]:
         if response == VerifyResponse.CONFIRMED:
-            return self._end(Outcome.CONFIRMED, VP.THANKS_FIXED, "verify_thanks")
-        return self._end(Outcome.DISPUTED, VP.THANKS_NOT_FIXED, "verify_reopened")
+            return self._end(Outcome.CONFIRMED, self.p.v_thanks_fixed, "verify_thanks")
+        return self._end(Outcome.DISPUTED, self.p.v_thanks_not_fixed, "verify_reopened")
 
     def on_answer_failed(self) -> list[Action]:
-        return self._end(Outcome.FAILED, VP.ERROR, "verify_error")
+        return self._end(Outcome.FAILED, self.p.v_error, "verify_error")
 
     def _answer(self, fixed: bool) -> list[Action]:
         self.stage = Stage.SUBMITTING
@@ -109,6 +110,6 @@ class VerifyDialogue(Dialogue):
     def _verify_miss(self, why: str) -> list[Action]:
         self.misses += 1
         if self.misses >= self.max_misses:
-            return self._end(Outcome.NO_ANSWER, VP.LATER, "verify_later")
+            return self._end(Outcome.NO_ANSWER, self.p.v_later, "verify_later")
         assert self.context is not None
         return [Say("verify_repeat", why + self.context.question)]

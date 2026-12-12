@@ -7,7 +7,8 @@ class Settings(BaseSettings):
     core_api_service_token: str = ""  # CORE_API_SERVICE_TOKEN: lets the agent file complaints
     understand_timeout_s: float = 3.0  # /understand gives the LLM 0.8 s, then falls back itself
     speech_ai_url: str = "http://localhost:8200"
-    speech_language: str = "hi-IN"
+    # Intake calls start with "Kannada 1, Hindi 2, English 3, Tamil 4, Telugu 5". Off: Hindi.
+    language_menu: bool = True
     speech_team_token: str = ""  # sent as a Bearer token when speech_ai requires one
     stt_timeout_s: float = 10.0
     tts_timeout_s: float = 5.0
