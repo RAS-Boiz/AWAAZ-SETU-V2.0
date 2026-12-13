@@ -53,6 +53,7 @@ from voice_agent.dialogue import (
     Stage,
     Submit,
     callback_text,
+    fold_place,
 )
 from voice_agent.lang import HINDI, LANGUAGE_MENU, PROMPTS, in_script
 from voice_agent.settings import settings
@@ -259,6 +260,13 @@ class Call:
 MAX_AI_LINE = 400  # characters: a longer AI line is a ramble; the script's line is said
 
 
+def keeps_place(call: Call, line: str) -> bool:
+    """The AI's read-back names the place exactly as found. The place comes only from what
+    the caller said; an AI line that renames, translates or drops it is not said."""
+    name = getattr(call.dialogue, "place_name", lambda: None)()
+    return not name or fold_place(name) in fold_place(line)
+
+
 async def wording(call: Call, action: Say, lang: str) -> tuple[str, bool]:
     """(what to say, worded by the AI?). The AI words the line from what the caller just said;
     when it is off, slow, fails, rambles or drifts into another language, the script's line."""
@@ -278,6 +286,7 @@ async def wording(call: Call, action: Say, lang: str) -> tuple[str, bool]:
         or len(line) > MAX_AI_LINE
         or not in_script(line, lang)
         or (ai.purpose == "confirm" and asks)  # the read-back states; "press 1" asks
+        or (ai.purpose == "confirm" and not keeps_place(call, line))
     ):
         log.warning(
             "ai reply refused: session=%s prompt=%s text=%r", call.session, action.key, line[:200]

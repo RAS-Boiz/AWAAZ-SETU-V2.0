@@ -4,8 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import BrandMark from "./brand-mark";
+import { HELPLINE, HELPLINE_TEL } from "./helpline";
 
-const HELPLINE = process.env.NEXT_PUBLIC_HELPLINE_NUMBER ?? "";
 const TEXT_SIZE_KEY = "awaaz-text-size";
 const textSizes = [
   { id: "small", label: "A−", scale: "90%", name: "Smaller text" },
@@ -84,12 +84,14 @@ export default function SiteHeader() {
           </Link>
           {HELPLINE && (
             <a
-              href={`tel:${HELPLINE.replace(/[^\d+]/g, "")}`}
+              href={HELPLINE_TEL}
               className="flex items-center gap-3 rounded-lg border border-navy-100 bg-navy-50 px-4 py-2 text-navy-900 hover:border-navy-200"
             >
               <PhoneIcon />
               <span className="leading-tight">
-                <span className="block text-xs font-medium uppercase tracking-wide text-slate-600">Call to report</span>
+                <span className="block text-xs font-medium uppercase tracking-wide text-slate-600">
+                  Call or give a missed call
+                </span>
                 <span className="block text-lg font-bold">{HELPLINE}</span>
               </span>
             </a>

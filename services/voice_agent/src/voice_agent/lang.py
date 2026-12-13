@@ -52,11 +52,24 @@ PLACE_CLARIFY_PROMPTS = {
 
 # Said once when the place asks run out: the complaint is still filed, for an officer to place.
 PLACE_UNCLEAR_TEXTS = {
-    ENGLISH: "I am unable to find the exact spot on the map. Our officer will locate it.",
-    HINDI: "मैं नक्शे पर सही जगह नहीं ढूँढ पाया। हमारे अधिकारी इसे ढूँढ लेंगे।",
-    KANNADA: "ನಕ್ಷೆಯಲ್ಲಿ ನಿಖರ ಸ್ಥಳವನ್ನು ಹುಡುಕಲು ನನಗೆ ಆಗಲಿಲ್ಲ. ನಮ್ಮ ಅಧಿಕಾರಿ ಅದನ್ನು ಪತ್ತೆ ಮಾಡುತ್ತಾರೆ.",
-    TAMIL: "வரைபடத்தில் சரியான இடத்தைக் கண்டுபிடிக்க முடியவில்லை. எங்கள் அதிகாரி அதைக் கண்டுபிடிப்பார்.",
-    TELUGU: "మ్యాప్‌లో ఖచ్చితమైన స్థలాన్ని కనుగొనలేకపోయాను. మా అధికారి దాన్ని గుర్తిస్తారు.",
+    ENGLISH: "I could not find the exact spot on the map. Our officer will call you back to "
+    "find the place.",
+    HINDI: "मैं नक्शे पर सही जगह नहीं ढूँढ पाया। जगह जानने के लिए हमारे अधिकारी आपको वापस कॉल करेंगे।",
+    KANNADA: "ನಕ್ಷೆಯಲ್ಲಿ ನಿಖರ ಸ್ಥಳವನ್ನು ಹುಡುಕಲು ನನಗೆ ಆಗಲಿಲ್ಲ. ಸ್ಥಳ ತಿಳಿಯಲು ನಮ್ಮ ಅಧಿಕಾರಿ ನಿಮಗೆ ಮರಳಿ ಕರೆ ಮಾಡುತ್ತಾರೆ.",
+    TAMIL: "வரைபடத்தில் சரியான இடத்தைக் கண்டுபிடிக்க முடியவில்லை. இடத்தை அறிய எங்கள் அதிகாரி "
+    "உங்களைத் திரும்ப அழைப்பார்.",
+    TELUGU: "మ్యాప్‌లో ఖచ్చితమైన స్థలాన్ని కనుగొనలేకపోయాను. స్థలం తెలుసుకోవడానికి మా అధికారి మీకు తిరిగి కాల్ చేస్తారు.",
+}
+
+# Asked as soon as a spot is found: the caller says whether it is right before anything else.
+PLACE_CHECK_PROMPTS = {
+    ENGLISH: "Is the problem near {name}? If yes, press 1 or say yes. If not, press 2 or say no.",
+    HINDI: "क्या समस्या {name} के पास है? हाँ तो 1 दबाइए या हाँ बोलिए। नहीं तो 2 दबाइए या नहीं बोलिए।",
+    KANNADA: "ಸಮಸ್ಯೆ {name} ಹತ್ತಿರ ಇದೆಯೇ? ಹೌದು ಎಂದರೆ 1 ಒತ್ತಿ ಅಥವಾ ಹೌದು ಎನ್ನಿ. ಇಲ್ಲ ಎಂದರೆ 2 ಒತ್ತಿ ಅಥವಾ ಇಲ್ಲ ಎನ್ನಿ.",
+    TAMIL: "பிரச்சனை {name} அருகில் உள்ளதா? ஆம் என்றால் 1 அழுத்தவும் அல்லது ஆம் என்று "
+    "சொல்லவும். இல்லை என்றால் 2 அழுத்தவும் அல்லது இல்லை என்று சொல்லவும்.",
+    TELUGU: "సమస్య {name} దగ్గర ఉందా? అవును అయితే 1 నొక్కండి లేదా అవును అని చెప్పండి. కాదు "
+    "అయితే 2 నొక్కండి లేదా కాదు అని చెప్పండి.",
 }
 
 
@@ -66,6 +79,10 @@ def place_clarify_prompt(lang: str) -> str:
 
 def place_unclear_text(lang: str) -> str:
     return PLACE_UNCLEAR_TEXTS.get(lang, PLACE_UNCLEAR_TEXTS[HINDI])
+
+
+def place_check_prompt(lang: str, name: str) -> str:
+    return PLACE_CHECK_PROMPTS.get(lang, PLACE_CHECK_PROMPTS[HINDI]).format(name=name)
 
 
 def supported(lang: str | None) -> str | None:
@@ -203,6 +220,7 @@ _REASONS = (
     CallbackReason.CORRECTIONS,
     CallbackReason.SYSTEM_ERROR,
     CallbackReason.TOO_LONG,
+    CallbackReason.PLACE_UNCLEAR,
 )
 _CATEGORIES = (
     Category.POTHOLE,
@@ -265,6 +283,7 @@ HI = Prompts(
             "माफ़ कीजिए, मैं आपकी शिकायत ठीक से दर्ज नहीं कर पाया। ",
             "माफ़ कीजिए, अभी हमारे सिस्टम में दिक्कत है। ",
             "माफ़ कीजिए, कॉल बहुत लंबी हो गई है। ",
+            "माफ़ कीजिए, मैं नक्शे पर सही जगह नहीं ढूँढ पाया। ",
         ),
     ),
     categories=_by(
@@ -374,6 +393,7 @@ EN = Prompts(
             "Sorry, I could not register your complaint correctly. ",
             "Sorry, our system is having a problem right now. ",
             "Sorry, this call has become too long. ",
+            "Sorry, I could not find the exact place on the map. ",
         ),
     ),
     categories=_by(
@@ -468,6 +488,7 @@ KN = Prompts(
             "ಕ್ಷಮಿಸಿ, ನಿಮ್ಮ ದೂರನ್ನು ಸರಿಯಾಗಿ ದಾಖಲಿಸಲು ಆಗಲಿಲ್ಲ. ",
             "ಕ್ಷಮಿಸಿ, ಈಗ ನಮ್ಮ ವ್ಯವಸ್ಥೆಯಲ್ಲಿ ತೊಂದರೆ ಇದೆ. ",
             "ಕ್ಷಮಿಸಿ, ಕರೆ ತುಂಬಾ ದೀರ್ಘವಾಗಿದೆ. ",
+            "ಕ್ಷಮಿಸಿ, ನಕ್ಷೆಯಲ್ಲಿ ನಿಖರ ಸ್ಥಳ ಸಿಗಲಿಲ್ಲ. ",
         ),
     ),
     categories=_by(
@@ -568,6 +589,7 @@ TA = Prompts(
             "மன்னிக்கவும், உங்கள் புகாரைச் சரியாகப் பதிவு செய்ய முடியவில்லை. ",
             "மன்னிக்கவும், இப்போது எங்கள் அமைப்பில் சிக்கல் உள்ளது. ",
             "மன்னிக்கவும், அழைப்பு மிக நீளமாகிவிட்டது. ",
+            "மன்னிக்கவும், வரைபடத்தில் சரியான இடம் கிடைக்கவில்லை. ",
         ),
     ),
     categories=_by(
@@ -680,6 +702,7 @@ TE = Prompts(
             "క్షమించండి, మీ ఫిర్యాదును సరిగ్గా నమోదు చేయలేకపోయాను. ",
             "క్షమించండి, ప్రస్తుతం మా వ్యవస్థలో సమస్య ఉంది. ",
             "క్షమించండి, కాల్ చాలా పొడవుగా అయింది. ",
+            "క్షమించండి, మ్యాప్‌లో ఖచ్చితమైన స్థలం దొరకలేదు. ",
         ),
     ),
     categories=_by(

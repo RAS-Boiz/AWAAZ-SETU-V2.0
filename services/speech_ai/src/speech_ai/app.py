@@ -238,7 +238,9 @@ PHONE_GUIDANCE: dict[str, str] = {
         "Say back the complaint in one short sentence, using only `known`: the problem and the "
         "place, and that someone was hurt or nobody was hurt only when `injured` is true or "
         "false (when it is null, say nothing about injuries). Begin with 'you are reporting', "
-        "said in the call language. Write only that one statement, ending with a full stop. "
+        "said in the call language. Write the place exactly as it is in `known` (same words, "
+        "same English letters; never translate, shorten or change it, and add no other place). "
+        "Write only that one statement, ending with a full stop. "
         "Do not ask anything, and do not mention confirming, keys, or yes and no."
     ),
     "fix_issue": "The caller said the problem was wrong. Ask them to tell the problem again.",

@@ -249,12 +249,15 @@ async def test_whole_call_files_one_complaint_and_hangs_up(server, fakes, provid
         await phone.audio(quiet(300))  # the greeting finishes playing
         await phone.say()
         await until(lambda: len(fakes.spoken) == 2)
-        assert "Sony World Signal के पास" in fakes.spoken[1]  # the read-back
+        assert "क्या समस्या Sony World Signal के पास है?" in fakes.spoken[1]  # is it the place?
+        await phone.press("1")
+        await until(lambda: len(fakes.spoken) == 3)
+        assert "Sony World Signal के पास" in fakes.spoken[2]  # the read-back
         await phone.press("1")
         await until(lambda: len(fakes.filed) == 1)
-        await until(lambda: len(fakes.spoken) == 4)  # filed message + replay menu
+        await until(lambda: len(fakes.spoken) == 5)  # filed message + replay menu
         await phone.press("2")  # decline replay and finish
-        await until(lambda: len(fakes.spoken) == 5)
+        await until(lambda: len(fakes.spoken) == 6)
         await phone.audio(quiet(1500))  # goodbye plays, then the agent hangs up
         await asyncio.wait_for(phone.closed.wait(), 5)
     body = fakes.filed[0]
@@ -333,14 +336,16 @@ async def test_nothing_is_filed_without_a_yes(server, fakes):
         await phone.audio(quiet(300))
         await phone.say()
         await until(lambda: len(fakes.spoken) == 2)
-        await phone.say()  # unclear: a reminder, not a filing
+        await phone.press("1")  # yes, that is the place
         await until(lambda: len(fakes.spoken) == 3)
-        await phone.press("2")  # change it
+        await phone.say()  # unclear: a reminder, not a filing
         await until(lambda: len(fakes.spoken) == 4)
+        await phone.press("2")  # change it
+        await until(lambda: len(fakes.spoken) == 5)
         await ws.send(json.dumps({"event": "stop"}))
         await asyncio.wait_for(phone.closed.wait(), 5)
     assert fakes.filed == []
-    assert fakes.spoken[3] == P.WHICH_WRONG
+    assert fakes.spoken[4] == P.WHICH_WRONG
 
 
 async def test_fake_clients_still_get_the_greeting(server, fakes):
@@ -435,7 +440,7 @@ async def test_one_failure_is_retried_silently_after_ek_second(server, fakes):
         await phone.say()
         await until(lambda: len(fakes.spoken) == 3)
     assert fakes.spoken[1] == P.ONE_SECOND and "Sony World Signal" in fakes.spoken[2]
-    assert fakes.sessions[-1]["stage"] == "confirm"  # saved after the turn
+    assert fakes.sessions[-1]["stage"] == "place_check"  # saved after the turn
     assert fakes.sessions[-1]["draft"]["category"] == "water"
 
 
@@ -451,6 +456,8 @@ async def test_final_state_is_saved_when_the_caller_hangs_up_during_the_goodbye(
         await phone.press("1")  # skip the long greeting
         await phone.say()
         await until(lambda: len(fakes.spoken) == 2)
+        await phone.press("1")  # yes, that is the place
+        await until(lambda: len(fakes.spoken) == 3)
         await phone.press("1")
         await until(lambda: len(fakes.filed) == 1)
         await ws.send(json.dumps({"event": "stop"}))  # hangs up while the goodbye plays
@@ -496,12 +503,15 @@ async def test_language_menu_then_the_whole_call_is_in_kannada(server, fakes, mo
         await phone.audio(quiet(300))
         await phone.say()
         await until(lambda: len(fakes.spoken) == 7)
-        assert "ನೀರಿನ ಸಮಸ್ಯೆ" in fakes.spoken[6] and fakes.stt_langs == ["kn-IN"]
+        assert "Sony World Signal ಹತ್ತಿರ ಇದೆಯೇ?" in fakes.spoken[6]
+        await phone.press("1")
+        await until(lambda: len(fakes.spoken) == 8)
+        assert "ನೀರಿನ ಸಮಸ್ಯೆ" in fakes.spoken[7] and fakes.stt_langs == ["kn-IN"]
         await phone.press("1")
         await until(lambda: len(fakes.filed) == 1)
-        await until(lambda: len(fakes.spoken) == 9)  # filed message + replay menu
+        await until(lambda: len(fakes.spoken) == 10)  # filed message + replay menu
         await phone.press("2")
-        await until(lambda: len(fakes.spoken) == 10)
+        await until(lambda: len(fakes.spoken) == 11)
         await phone.audio(quiet(1500))
         await asyncio.wait_for(phone.closed.wait(), 5)
     assert fakes.filed[0].lang == "kn-IN"
@@ -549,8 +559,9 @@ def ai(fakes, monkeypatch) -> dict[str, Any]:
 async def test_ai_words_the_read_back_and_the_keypad_line_stays(server, fakes, ai):
     fakes.heard += ["Sony World signal ke paas paani nahi aa raha"]
     fakes.understood += [U(Category.WATER, "Sony World signal")]
+    fakes.heard += ["हाँ, वहीं पर"]
     fakes.places += [[SONY]]
-    ai["lines"] += ["तो आप सोनी वर्ल्ड सिग्नल के पास पानी न आने की शिकायत कर रहे हैं।"]
+    ai["lines"] += ["तो आप Sony World Signal के पास पानी न आने की शिकायत कर रहे हैं।"]
     async with websockets.connect(url(server, "ai1", TelephonyProvider.EXOTEL)) as ws:
         phone = Phone(ws, TelephonyProvider.EXOTEL)
         await phone.start()
@@ -558,12 +569,16 @@ async def test_ai_words_the_read_back_and_the_keypad_line_stays(server, fakes, a
         await phone.audio(quiet(300))
         await phone.say()
         await until(lambda: len(fakes.spoken) == 2)
+        assert ai["asked"] == []  # "is it near Sony World Signal?" is said word for word
+        await phone.say()  # "yes, right there"
+        await until(lambda: len(fakes.spoken) == 3)
+    fakes.spoken.pop(1)
     purpose, caller_said, known = ai["asked"][0]
-    assert purpose == "confirm" and "paani" in caller_said
+    assert purpose == "confirm" and caller_said == "हाँ, वहीं पर"
     assert (
         known["problem"] == EN.categories[Category.WATER] and known["place"] == "Sony World Signal"
     )
-    assert fakes.spoken[1].startswith("तो आप सोनी वर्ल्ड सिग्नल")
+    assert fakes.spoken[1].startswith("तो आप Sony World Signal")
     assert fakes.spoken[1].endswith(P.CONFIRM_KEYS + P.CHANGE)  # pressing 1 still files
 
 
@@ -575,6 +590,8 @@ async def test_ai_words_the_read_back_and_the_keypad_line_stays(server, fakes, a
         "ನೀವು ನೀರಿನ ಸಮಸ್ಯೆ ವರದಿ ಮಾಡುತ್ತಿದ್ದೀರಿ.",  # Kannada on a Hindi call
         "बहुत " * 200,  # a ramble
         "क्या आप सोनी वर्ल्ड के पास पानी की शिकायत कर रहे हैं?",  # a read-back must not ask
+        "आप Silk Board के पास पानी की शिकायत कर रहे हैं।",  # a place the caller never gave
+        "आप सोनी वर्ल्ड के पास पानी की शिकायत कर रहे हैं।",  # the place renamed
     ],
 )
 async def test_without_a_usable_ai_line_the_script_is_said(server, fakes, ai, line):
@@ -589,6 +606,9 @@ async def test_without_a_usable_ai_line_the_script_is_said(server, fakes, ai, li
         await phone.audio(quiet(300))
         await phone.say()
         await until(lambda: len(fakes.spoken) == 2)
+        await phone.press("1")  # yes, that is the place
+        await until(lambda: len(fakes.spoken) == 3)
+    fakes.spoken.pop(1)
     assert "Sony World Signal के पास" in fakes.spoken[1]  # the fixed read-back
     assert fakes.spoken[1].endswith(P.CONFIRM_KEYS + P.CHANGE)
 
@@ -616,7 +636,10 @@ async def test_an_answer_that_is_not_a_place_is_asked_again(server, fakes, ai):
         assert ai["asked"][1][:2] == ("not_understood", "mera naam Ravi hai")
         assert fakes.spoken[2].startswith("धन्यवाद रवि जी")
         await phone.say()
-        await until(lambda: len(fakes.spoken) == 4)  # a real place: on to the injury question
+        await until(lambda: len(fakes.spoken) == 4)  # a real place: is it near it?
+        assert "Sony World Signal के पास है?" in fakes.spoken[3]
+        await phone.press("1")
+        await until(lambda: len(fakes.spoken) == 5)  # yes: on to the injury question
     assert ai["checked"] == ["mera naam Ravi hai"]  # a known place needs no check
     assert ai["asked"][2][0] == "ask_injury"
 

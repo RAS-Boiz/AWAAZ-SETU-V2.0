@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { categoryColors, categoryLabels } from "../categories";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createTurnRecorderTiming } from "./recording";
+import { HELPLINE, HELPLINE_TEL } from "../helpline";
 
 const TicketMap = dynamic(() => import("../ticket-map"), { ssr: false });
 
@@ -519,6 +520,31 @@ export default function CitizenCall() {
           read your complaint back to you, and give you a ticket number.
         </p>
       </div>
+
+      <section
+        aria-labelledby="phone-heading"
+        className="mb-6 flex flex-col gap-4 rounded-md border-2 border-navy-200 bg-navy-50 p-5 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div>
+          <h2 id="phone-heading" className="text-lg font-semibold text-navy-950">
+            File a complaint by phone
+          </h2>
+          <p className="mt-1 max-w-2xl text-slate-700">
+            <strong>Call</strong> the number and speak in your language, or <strong>give a missed call</strong>{" "}
+            (ring and hang up): we call you back for free and take your complaint.
+          </p>
+          <p lang="hi" className="mt-1 text-slate-700">
+            शिकायत दर्ज करने के लिए कॉल करें या मिस्ड कॉल दें, हम आपको वापस कॉल करेंगे।
+          </p>
+        </div>
+        <a
+          href={HELPLINE_TEL}
+          className="shrink-0 rounded-lg bg-navy-800 px-5 py-3 text-center text-white hover:bg-navy-900"
+        >
+          <span className="block text-xs font-medium uppercase tracking-wide text-white/80">Call or missed call</span>
+          <span className="block text-2xl font-bold">{HELPLINE}</span>
+        </a>
+      </section>
 
       <div role="note" className="mb-6 border-l-4 border-saffron-700 bg-amber-50 px-4 py-3 text-amber-950">
         <strong>Emergency?</strong> If someone is badly hurt or in danger, call <strong>112</strong> now.

@@ -88,9 +88,16 @@ def said(actions) -> str:
     return " ".join(a.text for a in actions if isinstance(a, Say))
 
 
+def place_yes(d: Dialogue, how: str = "1") -> list:
+    """Answer "is the problem near X?" with yes (keypad 1, or spoken)."""
+    assert d.stage == Stage.PLACE_CHECK, d.stage
+    return d.on_digit(how) if how.isdigit() else d.on_utterance(how)
+
+
 def at_confirm() -> Dialogue:
     d = Dialogue()
-    d.on_utterance(*WATER_AT_SONY)
+    assert keys(d.on_utterance(*WATER_AT_SONY)) == ["check_place"]
+    place_yes(d)
     assert d.stage == Stage.CONFIRM
     return d
 
@@ -106,6 +113,8 @@ def test_happy_path_pothole_with_landmark_files_on_keypad_1():
     d.start()
     text = "Sony World signal ke paas bada gaddha hai"
     a = d.on_utterance(text, U(Category.POTHOLE, "Sony World signal"), [SONY])
+    assert keys(a) == ["check_place"] and "क्या समस्या Sony World Signal के पास है?" in said(a)
+    a = place_yes(d)
     assert keys(a) == ["ask_injury"] and d.stage == Stage.INJURY  # pothole: injury matters
     a = d.on_digit("2")
     assert keys(a) == ["confirm"]
@@ -135,6 +144,8 @@ def test_injury_asks_about_ambulance_and_records_the_answer_without_claiming_dis
     actions = d.on_utterance("near the main road", U(), [])  # not yet an exact spot
     assert d.stage == Stage.LOCATION and keys(actions) == ["ask_location"]
     actions = d.on_utterance("opposite Ratna supermarket", U(), [], point=PP())
+    assert keys(actions) == ["check_place"] and "near Ratna Supermarket?" in said(actions)
+    actions = place_yes(d, "yes")
     assert d.stage == Stage.AMBULANCE and keys(actions) == ["ask_ambulance"]
     assert "cannot dispatch an ambulance" in said(actions)
     assert "hospital" not in said(actions) and "alerted" not in said(actions)
@@ -226,6 +237,7 @@ def test_place_correction_during_injury_answer_replaces_the_old_area():
     d.on_utterance("pothole in my area", U(Category.POTHOLE), [])
     d.on_utterance("Indiranagar", U(None, "Indiranagar"), [M(1, "Indiranagar", "area")])
     d.on_utterance("near the metro", U(), [], point=PP("Indiranagar Metro Station"))
+    place_yes(d)
     assert d.stage == Stage.INJURY
 
     text = "Yes, one person was injured. No, not Indiranagar; Bellandur bus stop."
@@ -245,6 +257,7 @@ def test_spoken_yes_files():
 def test_unclear_answer_at_confirm_gets_a_short_reminder_never_a_filing():
     d = Dialogue(max_misses=99)
     d.on_utterance(*WATER_AT_SONY)
+    place_yes(d)
     for _ in range(2):
         a = d.on_utterance("hello hello")
         assert keys(a) == ["confirm_again"] and not any(isinstance(x, Submit) for x in a)
@@ -283,6 +296,7 @@ def test_one_word_answer_after_being_asked_again_is_taken():
 def test_injury_from_words_or_keypad():
     d = Dialogue(lang="en-IN")
     d.on_utterance("gaddha hai sony world ke paas", U(Category.POTHOLE, "sony world"), [SONY])
+    place_yes(d, "haan")
     assert keys(d.on_utterance("pata nahi", U())) == ["not_understood"]  # neither yes nor no
     a = d.on_utterance("haan ek aadmi gir gaya", U(injury=True))
     assert keys(a) == ["ask_ambulance"] and "cannot dispatch an ambulance" in said(a)
@@ -356,6 +370,8 @@ def test_wrong_read_back_asks_place_or_complaint_and_re_asks_only_the_place():
     assert d.draft.category == Category.WATER and d.draft.landmark is None  # problem kept
     indira = M(5, "Indiranagar 100ft Road")
     a = d.on_utterance("indiranagar 100 feet road", U(None, "indiranagar 100 feet road"), [indira])
+    assert keys(a) == ["check_place"] and "Indiranagar 100ft Road के पास है?" in said(a)
+    a = place_yes(d)
     assert keys(a) == ["confirm"] and "Indiranagar 100ft Road के पास" in said(a)
     assert d.draft.category == Category.WATER
     assert d.on_digit("1") == [OK]
@@ -379,6 +395,7 @@ def test_two_corrections_then_a_third_no_hands_over_for_review():
         d.on_digit("2")
         d.on_digit("1")  # the place
         d.on_utterance("sony world", U(None, "sony world"), [SONY])
+        place_yes(d)  # named again by the caller: offered again
         assert d.stage == Stage.CONFIRM
     a = d.on_digit("2")
     assert a == [Submit(needs_review=True, callback=CallbackReason.CORRECTIONS)]
@@ -560,7 +577,9 @@ def test_questions_and_the_read_back_carry_ai_hints():
     (ask,) = d.on_utterance("sadak mein gaddha", U(Category.POTHOLE))
     assert isinstance(ask, Say) and ask.ai is not None
     assert ask.ai.purpose == "ask_location" and ask.ai.question == P.ASK_LOCATION
-    (ask,) = d.on_utterance("Sony World", U(landmark="Sony World"), [SONY])
+    (check,) = d.on_utterance("Sony World", U(landmark="Sony World"), [SONY])
+    assert isinstance(check, Say) and check.ai is None  # the place name is said word for word
+    (ask,) = place_yes(d)
     assert ask.ai is not None and ask.ai.purpose == "ask_injury"
     (confirm,) = d.on_utterance("nahi", U(injury=False))
     assert confirm.ai is not None and confirm.ai.purpose == "confirm"
@@ -681,6 +700,8 @@ def test_the_map_search_spot_ends_the_questions_and_is_filed():
     assert d.place_area() is not None and d.wants_exact_place()
     spot = PP("Nagarjuna", 12.956, 77.701)
     a = d.on_utterance("Nagarjuna restaurant", U(), [], point=spot)
+    assert keys(a) == ["check_place"] and "Is the problem near Nagarjuna?" in said(a)
+    a = place_yes(d, "yes")
     assert keys(a) == ["confirm"] and "Nagarjuna" in said(a)
     assert not d.wants_exact_place()
     body = d.complaint("s", "c", OK)
@@ -704,6 +725,7 @@ def test_no_one_hurt_is_not_a_place_correction():
     d = Dialogue(lang="en-IN")
     d.on_utterance("pothole", U(Category.POTHOLE))
     d.on_utterance("Silk Board junction", U(None, "Silk Board"), [M(3, "Silk Board Junction")])
+    place_yes(d)
     assert d.stage == Stage.INJURY
     text = "No, no one got hurt."
     assert d.place_query(text, U(injury=False)) is None
@@ -716,7 +738,8 @@ def test_no_one_hurt_is_not_a_place_correction():
 def test_the_injury_asked_twice_without_an_answer_is_left_unknown():
     d = Dialogue(max_misses=99)
     d.start()
-    a = d.on_utterance("sadak mein gaddha", U(Category.POTHOLE, "Sony World"), [SONY])
+    d.on_utterance("sadak mein gaddha", U(Category.POTHOLE, "Sony World"), [SONY])
+    a = place_yes(d)
     assert keys(a) == ["ask_injury"]
     a = d.on_utterance("hmm", U())
     assert keys(a) == ["not_understood"]
@@ -725,8 +748,8 @@ def test_the_injury_asked_twice_without_an_answer_is_left_unknown():
 
 
 def test_three_turns_that_change_nothing_hand_the_call_to_a_person():
-    d = Dialogue(max_misses=99)
-    d.on_utterance(*WATER_AT_SONY)  # at the read-back
+    d = at_confirm()
+    d.max_misses = 99
     d.on_utterance("hmm")
     d.on_utterance("hmm")
     assert d.on_utterance("hmm") == [
@@ -760,10 +783,77 @@ def test_more_than_8_turns_hand_the_call_to_a_person():
 
 
 def test_a_correction_gets_a_fresh_question():
-    d = Dialogue(max_misses=99)
-    d.on_utterance(*WATER_AT_SONY)
+    d = at_confirm()
+    d.max_misses = 99
     d.on_digit("2")  # wrong
     a = d.on_digit("1")  # the place
     assert keys(a) == ["fix_location"] and d.asked["location"] == 1
     a = d.on_utterance("hmm", U(), place_ok=False)
     assert keys(a) == ["not_understood"]  # can still be asked once more
+
+
+# ---------------------------------------------------------------- "is it near X?"
+def test_a_found_spot_is_checked_with_the_caller_before_anything_else():
+    d = Dialogue(lang="en-IN")
+    d.on_utterance("garbage", U(Category.GARBAGE))
+    d.on_utterance("Marathahalli", U(None, "Marathahalli"), [M(5, "Marathahalli", "area")])
+    a = d.on_utterance("Kalamandir", U(), [], point=PP("Kalamandir - Marathahalli"))
+    assert keys(a) == ["check_place"] and d.stage == Stage.PLACE_CHECK
+    assert said(a) == (
+        "Is the problem near Kalamandir - Marathahalli? If yes, press 1 or say yes. "
+        "If not, press 2 or say no."
+    )
+    assert keys(d.on_utterance("yes, that's right")) == ["ask_injury"]
+    assert d.draft.point is not None
+
+
+def test_no_to_the_spot_drops_it_asks_again_and_never_offers_it_again():
+    d = Dialogue(lang="en-IN")
+    d.on_utterance("garbage", U(Category.GARBAGE))
+    d.on_utterance("Marathahalli", U(None, "Marathahalli"), [M(5, "Marathahalli", "area")])
+    wrong = PP("Sri Sai Balaji PG For Gents")
+    d.on_utterance("the PG", U(), [], point=wrong)
+    a = d.on_digit("2")  # not there
+    assert keys(a) == ["ask_location"] and d.stage == Stage.LOCATION
+    assert d.draft.point is None and d.draft.landmark is not None  # the area is kept
+    # The same words find the same spot: it is not offered again, the place is asked again.
+    a = d.on_utterance("the PG", U(), [], point=wrong)
+    assert keys(a) == ["ask_location"] and d.draft.point is None
+    a = d.on_utterance("next to Kalamandir", U(), [], point=PP("Kalamandir"))
+    assert keys(a) == ["check_place"] and "Kalamandir" in said(a)
+    d.on_digit("1")
+    assert d.draft.point is not None and d.draft.point.name == "Kalamandir"
+
+
+def test_no_to_a_known_landmark_drops_it_too():
+    d = Dialogue()
+    d.on_utterance(*WATER_AT_SONY)
+    a = d.on_utterance("nahi")
+    assert keys(a) == ["ask_location"] and d.draft.landmark is None
+    a = d.on_utterance("sony world ke paas", U(None, "sony world"), [SONY])
+    assert keys(a) == ["ask_location"]  # the one they said no to is not offered again
+
+
+def test_no_exact_spot_after_six_asks_means_an_officer_calls_back():
+    d = Dialogue(lang="en-IN")
+    d.on_utterance("water leaking", U(Category.WATER))
+    for text in ["my street", "near my house", "the main road", "by the corner", "old lane"]:
+        d.on_utterance(text, U(), [])
+    a = d.on_utterance("next to the park", U(), [])
+    assert keys(a) == ["place_unclear", "confirm"]
+    assert "Our officer will call you back to find the place." in said(a)
+    (submit,) = d.on_digit("1")
+    assert submit == Submit(needs_review=False, callback=CallbackReason.PLACE_UNCLEAR)
+    body = d.complaint("s", "c", submit)
+    assert body.callback_reason == CallbackReason.PLACE_UNCLEAR  # a callback is logged
+    a = d.on_submitted(created(), now=NOW)  # the caller still gets the ticket number
+    assert keys(a) == ["filed", "replay_options"] and d.outcome == Outcome.FILED
+
+
+def test_every_language_asks_the_place_check_and_promises_a_call_back():
+    from voice_agent.lang import LANGUAGES, place_check_prompt
+
+    for lang in LANGUAGES:
+        line = place_check_prompt(lang, "Sony World Signal")
+        assert "Sony World Signal" in line and "1" in line and "2" in line
+        assert in_script(line, lang) and in_script(place_unclear_text(lang), lang)

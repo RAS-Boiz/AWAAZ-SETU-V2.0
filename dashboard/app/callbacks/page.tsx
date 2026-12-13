@@ -12,7 +12,13 @@ type Callback = {
   id: string;
   session_id: string;
   caller_phone: string | null;
-  reason: "not_understood" | "silence" | "corrections" | "system_error" | "too_long";
+  reason:
+    | "not_understood"
+    | "silence"
+    | "corrections"
+    | "system_error"
+    | "too_long"
+    | "place_unclear";
   transcript: string | null;
   status: "pending" | "done";
   created_at: string;
@@ -30,6 +36,7 @@ const reasons: Record<Callback["reason"], string> = {
   corrections: "Read-back still wrong after 2 corrections",
   system_error: "System was slow or down",
   too_long: "Call ran too long",
+  place_unclear: "Exact place not found",
 };
 
 const POLL_MS = 10_000;

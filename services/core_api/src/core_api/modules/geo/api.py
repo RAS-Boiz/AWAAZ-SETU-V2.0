@@ -25,7 +25,7 @@ async def resolve_route(
         elif len(matches) == 1:  # the area they named in this answer
             near = (matches[0].lat, matches[0].lng)
         area = req.near_name or (matches[0].name if len(matches) == 1 else None)
-        point = await ola.find_place(req.landmark_text, near, area)
+        point = await ola.find_place(req.landmark_text, near, area, [m.name for m in matches])
     return GeoResolveResult(matches=matches, point=point)
 
 

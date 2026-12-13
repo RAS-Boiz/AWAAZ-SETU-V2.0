@@ -4,7 +4,8 @@ The runner (app.py) does the I/O. It transcribes what the caller said, asks the 
 understand it (/understand) and to find the place (/geo/resolve), and feeds the results here.
 The machine answers with actions: say something, file the complaint, log a callback, hang up.
 
-    problem -> place -> (which place? keypad) -> injury? -> read-back -> 1 = file / 2 = change
+    problem -> place -> (which place? keypad) -> "is it near X?" -> injury? -> read-back
+        -> 1 = file / 2 = change
         read-back: 2 -> "place or complaint?" -> re-ask only that part
 
 Rules (sprint plan, §6):
@@ -13,6 +14,11 @@ Rules (sprint plan, §6):
 - Emergencies (fire, live wire, ...): "call 112 now", the complaint is filed at once as
   critical, and the call ends. Nothing is asked first.
 - Not understood twice -> numbered category options on the keypad.
+- The place comes only from what the caller said: our landmark list, or a map-search spot
+  whose own name they said. As soon as a spot is found the caller is asked "is it near X?";
+  a no drops it (it is never offered again) and the place is asked again. Still no exact spot
+  after the place asks: "our officer will call you back", the complaint is filed with a
+  callback logged.
 - A wrong read-back -> "is the place wrong or the complaint?" -> only that is asked again,
   at most twice.
 - Loop breaker: the same question is never asked a third time (the problem -> keypad menu;
@@ -51,6 +57,7 @@ from voice_agent.lang import (
     LANGUAGES,
     Prompts,
     location_detail_prompt,
+    place_check_prompt,
     place_clarify_prompt,
     place_unclear_text,
     prompts,
@@ -87,6 +94,7 @@ class Stage(StrEnum):
     CATEGORY_MENU = "category_menu"  # not understood twice: keypad 1-6
     LOCATION = "location"
     PICK_PLACE = "pick_place"  # several landmarks matched: keypad 1/2/3
+    PLACE_CHECK = "place_check"  # a spot was found: "is it near X?" 1 = yes / 2 = no
     INJURY = "injury"
     AMBULANCE = "ambulance"
     CONFIRM = "confirm"
@@ -373,7 +381,9 @@ class Dialogue:
     asked: dict[str, int] = field(default_factory=dict)  # times each question was asked
     stalled: int = 0  # caller turns in a row that changed nothing
     menu_misses: int = 0
-    place_skipped: bool = False  # no exact spot after the place asks: an officer places it
+    place_skipped: bool = False  # no exact spot after the place asks: an officer calls back
+    checked_place: str | None = None  # the spot the caller said yes to (_place_key)
+    rejected: list[str] = field(default_factory=list)  # spots the caller said no to
     dont_know: int = 0  # "I don't know" answers to the place question
     injury_skipped: bool = False  # asked twice without an answer: left unknown
     callback: CallbackReason | None = None  # set when the human fallback started
@@ -455,6 +465,8 @@ class Dialogue:
             "asked": self.asked,
             "stalled": self.stalled,
             "place_skipped": self.place_skipped,
+            "checked_place": self.checked_place,
+            "rejected": self.rejected,
             "dont_know": self.dont_know,
             "injury_skipped": self.injury_skipped,
             "callback": self.callback.value if self.callback else None,
@@ -527,6 +539,8 @@ class Dialogue:
             d.injury,
             tuple(m.landmark_id for m in self.choices),
             self.place_skipped,
+            self.checked_place,
+            len(self.rejected),
             self.injury_skipped,
             self.corrections,
         )
@@ -560,6 +574,12 @@ class Dialogue:
             if answer is False:
                 return self._decline()
             return self._missed()
+
+        if self.stage == Stage.PLACE_CHECK:
+            answer = yes_no(text)
+            if answer is None:
+                answer = {"1": True, "2": False}.get(spoken_digit(text) or "")
+            return self._place_checked(answer) if answer is not None else self._missed()
 
         if self.stage == Stage.AMBULANCE:
             answer = yes_no(text)
@@ -650,6 +670,8 @@ class Dialogue:
             return self._next()
         if self.stage == Stage.AMBULANCE and digit in ("1", "2"):
             return self._set_ambulance(digit == "1")
+        if self.stage == Stage.PLACE_CHECK and digit in ("1", "2"):
+            return self._place_checked(digit == "1")
         if self.stage == Stage.REPLAY:
             if digit == "1":
                 return [
@@ -793,6 +815,7 @@ class Dialogue:
     ) -> bool:
         d = self.draft
         named = understood.landmark_text if understood is not None else None
+        matches, point = self._fresh(matches, point)
         if self.stage == Stage.LOCATION:
             if says_dont_know(text) and not matches and point is None:
                 self.dont_know += 1  # an answer: asked once more, or given up (_next)
@@ -900,6 +923,7 @@ class Dialogue:
         self.draft.landmark, self.choices = match, []
         if match.kind == "landmark":
             self.draft.point = None
+            self.checked_place = self._place_key()  # the caller picked it: no need to ask
         return self._next()
 
     def _next(self) -> list[Action]:
@@ -916,6 +940,10 @@ class Dialogue:
         if self.choices:
             self.stage = Stage.PICK_PLACE
             return [Say("pick_place", self._choices_text())]
+        if self.exact_place and self.checked_place != self._place_key():
+            # Said word for word (never worded by the AI): the caller hears the exact name.
+            self.stage = Stage.PLACE_CHECK
+            return [Say("check_place", place_check_prompt(self.lang, self._spot_name()))]
         if not self.exact_place and not self.place_skipped:
             if self._asked_enough(Stage.LOCATION) or self.dont_know >= MAX_DONT_KNOW:
                 return self._give_up_place()
@@ -965,7 +993,8 @@ class Dialogue:
         return Say("ask_location", text, ai=AiLine("ask_location", meaning, need="location"))
 
     def _give_up_place(self) -> list[Action]:
-        """No exact spot after the place asks: say so, an officer places it, and carry on."""
+        """No exact spot after the place asks: say an officer will call back (a callback is
+        logged with the complaint, see _submit), and carry on with the rest."""
         self.place_skipped = True
         return [Say("place_unclear", place_unclear_text(self.lang)), *self._next()]
 
@@ -993,6 +1022,7 @@ class Dialogue:
             Stage.AMBULANCE: self.p.ASK_AMBULANCE,
             Stage.REPLAY: self.p.REPLAY_OPTIONS,
             Stage.PICK_PLACE: self._choices_text(),
+            Stage.PLACE_CHECK: place_check_prompt(self.lang, self._spot_name()),
             Stage.CONFIRM: self._readback(),
             Stage.WHICH_WRONG: self.p.WHICH_WRONG,
         }.get(self.stage, self.p.ASK_ISSUE)
@@ -1047,7 +1077,59 @@ class Dialogue:
 
     def _submit(self) -> list[Action]:
         self.stage = Stage.SUBMITTING
+        if self.place_skipped:  # no exact spot: an officer calls the caller back for it
+            return [Submit(needs_review=False, callback=CallbackReason.PLACE_UNCLEAR)]
         return [Submit(needs_review=False)]
+
+    def _place_key(self) -> str | None:
+        """Which exact spot the place is now, to remember a yes or a no to it."""
+        d = self.draft
+        if d.landmark is not None and d.landmark.kind == "landmark":
+            return f"landmark:{d.landmark.landmark_id}"
+        if d.point is not None:
+            return f"map:{fold_place(d.point.name)}"
+        return None
+
+    def _spot_name(self) -> str:
+        d = self.draft
+        if d.landmark is not None and d.landmark.kind == "landmark":
+            return d.landmark.name
+        return d.point.name if d.point is not None else ""
+
+    def place_name(self) -> str | None:
+        """The place's name as the caller will hear it read back: the spot, else the area."""
+        d = self.draft
+        if self.exact_place:
+            return self._spot_name()
+        return d.landmark.name if d.landmark is not None else None
+
+    def _fresh(
+        self, matches: list[LandmarkMatch], point: PlacePoint | None
+    ) -> tuple[list[LandmarkMatch], PlacePoint | None]:
+        """Leave out the spots the caller already said no to."""
+        if not self.rejected:
+            return matches, point
+        kept = [
+            m
+            for m in matches
+            if m.kind != "landmark" or f"landmark:{m.landmark_id}" not in self.rejected
+        ]
+        if point is not None and f"map:{fold_place(point.name)}" in self.rejected:
+            point = None
+        return kept, point
+
+    def _place_checked(self, right: bool) -> list[Action]:
+        """The caller's answer to "is it near X?"."""
+        key, d = self._place_key(), self.draft
+        if right:
+            self.checked_place = key
+            return self._next()
+        if key is not None:
+            self.rejected.append(key)
+        if d.landmark is not None and d.landmark.kind == "landmark":
+            d.landmark = None
+        d.point = None
+        return self._next()  # asks the place again (it counts toward MAX_PLACE_ASKS)
 
     def _decline(self) -> list[Action]:
         if self.corrections >= MAX_CORRECTIONS:
@@ -1062,6 +1144,7 @@ class Dialogue:
         self.misses = self.issue_misses = self.silences = 0
         self.choices = []
         if part == "place":
+            self.checked_place = None  # the new place is checked again
             d.landmark_text, d.landmark, d.point, d.place_notes = None, None, None, []
             self.stage, self.place_skipped, self.dont_know = Stage.LOCATION, False, 0
             self.asked[Stage.LOCATION.value] = 1  # a fresh question, asked once now

@@ -74,9 +74,11 @@ def test_language_menu_then_a_key_switches_everything():
     assert d.lang == "kn-IN" and d.stage == Stage.ISSUE
     assert isinstance(greeting, Say) and greeting.text == PROMPTS["kn-IN"].GREETING
 
-    [readback] = d.on_utterance(
+    [check] = d.on_utterance(
         "water not coming near Sony World signal", U(Category.WATER, "Sony"), [SONY]
     )
+    assert isinstance(check, Say) and "Sony World Signal ಹತ್ತಿರ ಇದೆಯೇ?" in check.text
+    [readback] = d.on_utterance("houdu")  # yes, in Kannada
     assert isinstance(readback, Say) and readback.lang is None  # the call's language
     assert "ನೀರಿನ ಸಮಸ್ಯೆ" in readback.text and "Sony World Signal ಹತ್ತಿರ" in readback.text
     [submit] = d.on_digit("1")

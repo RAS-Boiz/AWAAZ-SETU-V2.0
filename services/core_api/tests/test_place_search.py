@@ -88,6 +88,62 @@ async def test_areas_far_places_and_unnamed_suggestions_are_not_spots(client, ma
     assert found["point"] is None  # the caller never said "Nagarjuna"
 
 
+# Real Ola answers from call AS-1031 ("There is a lot of garbage in Marathahalli").
+PG_IN_MARATHAHALLI = {
+    "description": "Sri Sai Balaji PG For Gents, Beside Saint Thomas Church, Munnekolala, "
+    "Marathalli, Bengaluru, Karnataka",
+    "structured_formatting": {
+        "main_text": "Sri Sai Balaji PG For Gents, Beside Saint Thomas Church, SGR Dental "
+        "College Road, Munnekolala, Marathalli, Bengaluru, Karnataka"
+    },
+    "geometry": {"location": {"lat": 12.9512, "lng": 77.7105}},
+    "types": ["street_address"],
+}
+SCHOOL_ON_MARATHAHALLI_ROAD = {
+    "description": "St.Patricks Academy Bengaluru, 256, Sarjapur - Marathahalli Rd, Bengaluru",
+    "structured_formatting": {"main_text": "St.Patricks Academy Bengaluru"},
+    "geometry": {"location": {"lat": 12.93, "lng": 77.69}},
+    "types": ["street_address"],
+}
+GODREJ_SCHOOL = {
+    "description": "Electronic City (Godrej Nurture), Electronic City Phase 1, Bengaluru",
+    "structured_formatting": {"main_text": "Electronic City (Godrej Nurture)"},
+    "geometry": {"location": {"lat": 12.85, "lng": 77.66}},
+    "types": ["school", "establishment"],
+}
+
+
+async def test_only_an_area_never_becomes_a_spot(client, maps):
+    """AS-1031: the caller said only "Marathahalli"; the agent filed a PG there as the spot."""
+    maps["results"] = [SCHOOL_ON_MARATHAHALLI_ROAD, PG_IN_MARATHAHALLI]
+    for said in ("Marathahalli", "lot of garbage in Marathahalli", "near Marathalli, Bengaluru"):
+        found = await _resolve(client, landmark_text=said, precise=True, near_name="Marathahalli")
+        assert found["point"] is None, said
+    assert maps["requests"] == []  # nothing beyond the area: Ola is not even asked
+    point = ola.pick({"predictions": [PG_IN_MARATHAHALLI]}, "Marathahalli PG", None)
+    assert point is None  # "PG" alone is a kind of place, not its name
+
+
+async def test_a_place_counts_only_when_its_own_name_was_said(client, maps):
+    maps["results"] = [GODREJ_SCHOOL]
+    found = await _resolve(
+        client, landmark_text="Electronic City, Godrej", precise=True, near_name="Electronic City"
+    )
+    assert found["point"] is None  # its name is the area; "Godrej" alone is not enough
+    maps["results"] = [SCHOOL_ON_MARATHAHALLI_ROAD, PG_IN_MARATHAHALLI]
+    found = await _resolve(
+        client, landmark_text="Sri Sai Balaji PG", precise=True, near_name="Marathahalli"
+    )
+    assert found["point"]["name"] == "Sri Sai Balaji PG For Gents"  # named, without the address
+    gate = dict(GODREJ_SCHOOL, structured_formatting={"main_text": "Infosys Gate 10"})
+    assert ola.pick({"predictions": [gate]}, "Infosys gate 1", None) is None
+    assert ola.pick({"predictions": [gate]}, "Infosys gate 10", None) is not None
+    shop = dict(GODREJ_SCHOOL, structured_formatting={"main_text": "Sephora (Forum Mall"})
+    assert ola.pick({"predictions": [shop]}, "Forum mall", None) is None  # a shop inside it
+    shop = dict(GODREJ_SCHOOL, structured_formatting={"main_text": "CaratLane Forum Mall"})
+    assert ola.pick({"predictions": [shop]}, "Forum mall", None) is None
+
+
 async def test_map_search_failures_leave_the_call_going(client, maps, monkeypatch):
     maps["status"] = 429  # rate limited
     assert (await _resolve(client, landmark_text="Nagarjuna hotel", precise=True))["point"] is None

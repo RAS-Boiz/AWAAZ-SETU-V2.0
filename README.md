@@ -161,15 +161,22 @@ the injury question ("no, not Koramangala, it's HSR Layout"), and the agent keep
 correction too.
 
 The agent keeps asking about the place until it is an exact spot on the map: a landmark in
-the list, or a spot found by searching the map (Ola Maps Places) during the call. "Marathahalli"
-is only an area, so the caller is asked for a nearby shop, school, temple, bus stop or road;
-"Nagarjuna restaurant" is then searched near Marathahalli and, when found, ends the questions.
-A map result counts only when it is a specific place (not a locality or a whole road) inside
-Bengaluru, within 5 km of the area the caller named, and its name is in what the caller said.
-The place is asked at most 6 times, and the agent stops early after two "I don't know"
-answers; then it says "I am unable to find the exact spot on the map. Our officer will locate
-it." and finishes the complaint, which an officer places on the map. Every answer about the
-place, and what the map search found, is kept on the ticket for the officer. Set
+the list, or a spot found by searching the map (Ola Maps Places) during the call. The place
+comes only from what the caller said; the agent never picks one on its own. "Marathahalli"
+is only an area, so the caller is asked for a nearby shop, school, temple, bus stop or road
+(an area alone is never searched on the map). "Nagarjuna restaurant" is then searched near
+Marathahalli. A map result counts only when it is a specific place (not a locality or a whole
+road) inside Bengaluru, within 5 km of the area the caller named, and the caller said its own
+name: its distinctive words, not just the area or a kind of place like "PG" or "mall", and
+any number in it ("Gate 10"). As soon as a spot is found the agent asks "Is the problem near
+Nagarjuna Restaurant - Marathahalli? Press 1 or say yes, press 2 or say no", word for word
+(never reworded by the AI). Yes moves on; no drops that spot, which is never offered again,
+and the place is asked again. The place is asked at most 6 times, and the agent stops early
+after two "I don't know" answers; then it says "I could not find the exact spot on the map.
+Our officer will call you back to find the place." and finishes the complaint as usual, with
+a callback (reason `place_unclear`) logged for an officer. Every answer about the place, and
+what the map search found, is kept on the ticket for the officer. The AI-worded read-back
+must name the place exactly as found, or the script's own line is said instead. Set
 `OLA_MAPS_API_KEY` in `.env` (Core API) to turn the map search on; without it only the landmark
 list is used, and searches that fail or take over 1.5 s are skipped.
 
@@ -474,7 +481,7 @@ changing them.
 |---|---|
 | `NEXT_PUBLIC_API_URL` | Core API URL as the browser reaches it |
 | `NEXT_PUBLIC_SPEECH_AI_URL` | Speech API URL, or `/api/shared-speech` for the proxy |
-| `NEXT_PUBLIC_HELPLINE_NUMBER` | Optional. Shows a tap-to-call "Call to report" number in the site header |
+| `NEXT_PUBLIC_HELPLINE_NUMBER` | Optional. The "call or give a missed call" number in the site header and on the Report a problem page (default 080 6427 1808) |
 | `NEXT_PUBLIC_MAP_TILE_URL`, `NEXT_PUBLIC_MAP_TILE_ATTRIBUTION` | Optional. Replaces the default OpenStreetMap tiles |
 
 For a shared environment, also set `SPEECH_CORS_ORIGINS` to a JSON array with the exact dashboard
