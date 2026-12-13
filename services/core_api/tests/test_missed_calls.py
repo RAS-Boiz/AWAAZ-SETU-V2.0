@@ -146,12 +146,16 @@ async def test_late_night_missed_calls_are_called_back_in_the_morning(
     night = datetime(2026, 12, 12, 17, 30, tzinfo=UTC)  # 23:00 India time
     assert next_callback_time(night) == datetime(2026, 12, 13, 1, 30, tzinfo=UTC)  # 07:00 IST
     assert next_callback_time(datetime(2026, 12, 12, 6, 0, tzinfo=UTC)) is None  # 11:30 IST
+    # The queue stamps a missed call with the real time, so the night is tomorrow's, not a
+    # fixed date that passes (this test began failing on 13 Dec 2026).
+    tomorrow = datetime.now(UTC).date() + timedelta(days=1)
+    night = datetime(tomorrow.year, tomorrow.month, tomorrow.day, 17, 30, tzinfo=UTC)
     await _miss(client)
     async with sessionmaker() as db:
         assert await run_once(db, night) == 0
     assert outbound.FAKE_CALLS == []
     async with sessionmaker() as db:
-        assert await run_once(db, datetime(2026, 12, 13, 1, 31, tzinfo=UTC)) == 1
+        assert await run_once(db, night + timedelta(hours=8, minutes=1)) == 1  # 07:01 IST
 
 
 async def test_no_new_callback_right_after_one_they_answered(client, sessionmaker, monkeypatch):
