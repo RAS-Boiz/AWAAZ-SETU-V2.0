@@ -767,12 +767,14 @@ async def test_wait_gives_the_caller_longer_before_asking_again(server, fakes, m
         await phone.start()
         await until(lambda: fakes.spoken == [P.GREETING])
         await phone.audio(quiet(300))
+        await until(lambda: len(fakes.sessions) == 1)  # the greeting's turn is saved
         await phone.say()
-        await until(lambda: len(fakes.spoken) == 2)
+        # The turn is over once its state is saved; the silence clock is set right after.
+        await until(lambda: len(fakes.spoken) == 2 and len(fakes.sessions) == 2)
         assert fakes.spoken[1] == hold_text("hi-IN")
         await phone.audio(quiet(1200))  # longer than no_input_ms: still waiting
         await asyncio.sleep(0.2)
         assert len(fakes.spoken) == 2
-        await phone.audio(quiet(1500))  # past the extra time: asked again
-        await until(lambda: len(fakes.spoken) == 3)
+        await phone.audio(quiet(2500))  # well past the extra time: asked again
+        await until(lambda: len(fakes.spoken) >= 3)  # (a second silence may follow at once)
     assert fakes.spoken[2].startswith(P.NOT_HEARD)

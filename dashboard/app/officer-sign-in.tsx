@@ -5,6 +5,10 @@ import { useState } from "react";
 
 import type { WardIdentity } from "./ward-label";
 
+// A shared, public demo account for judges and visitors. Create it on the server with a password used
+// nowhere else (see README); anyone who reads this page can sign in with it.
+export const DEMO_LOGIN = { email: "admin@demo.awaazsetu.in", password: "AwaazDemo2026" };
+
 export type Role = "admin" | "supervisor" | "ward_officer" | "callback_agent";
 export type Officer = { id: string; email: string; name: string; role: Role; is_active: boolean; wards: WardIdentity[] };
 
@@ -56,6 +60,20 @@ export default function OfficerSignIn({
           For department officers who handle grievance tickets. Citizens do not need an account:{" "}
           <Link href="/citizen" className="font-semibold text-navy-700 underline underline-offset-4">report a problem here</Link>.
         </p>
+
+        <div className="mt-6 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          <p className="font-semibold">Demo login</p>
+          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+            <dt className="text-amber-800">Email</dt>
+            <dd className="break-all font-mono">{DEMO_LOGIN.email}</dd>
+            <dt className="text-amber-800">Password</dt>
+            <dd className="font-mono">{DEMO_LOGIN.password}</dd>
+          </dl>
+          <button type="button" onClick={() => { setEmail(DEMO_LOGIN.email); setPassword(DEMO_LOGIN.password); setError(""); }}
+            className="mt-3 rounded-md border border-amber-400 bg-white px-3 py-1.5 font-semibold text-amber-950 hover:bg-amber-100">
+            Fill in
+          </button>
+        </div>
 
         <form onSubmit={submit} className="mt-6 rounded-md border border-slate-200 border-t-4 border-t-navy-800 bg-white p-6 shadow-sm">
           {(error || notice) && (

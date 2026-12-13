@@ -424,6 +424,14 @@ docker compose exec core_api python -m core_api.manage create-officer \
 docker compose exec core_api python -m core_api.manage demo-team   # demo accounts, one password
 ```
 
+The sign-in page shows a public demo login (`DEMO_LOGIN` in `dashboard/app/officer-sign-in.tsx`).
+Create that account with the password shown there, and use that password nowhere else:
+
+```bash
+echo 'AwaazDemo2026' | docker compose exec -T core_api python -m core_api.manage create-officer \
+  --email admin@demo.awaazsetu.in --name "Demo Admin" --role admin --password-stdin
+```
+
 A ticket gets its ward from the first report's GPS fix or map pin, from the landmark the caller
 named (the ward its point falls in), from an officer's pin, or from a supervisor who assigns
 one. Tickets without a ward are visible to supervisors and admins only.
