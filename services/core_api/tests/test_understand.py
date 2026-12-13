@@ -220,3 +220,18 @@ def test_standing_rainwater_is_a_drain_problem_not_water_supply(text):
 
 def test_water_supply_is_still_water():
     assert category_hits(tokens("paani nahi aa raha hai")).keys() == {Category.WATER}
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "There's a portal near my area in Electronic City.",
+        "I saw a porthole near Kaadu Peesina Halli.",
+        "Potol.",
+        "अह Marathahalli में एक portal है",
+    ],
+)
+def test_how_phone_speech_to_text_mishears_pothole(said):
+    """Real calls: speech-to-text wrote "portal" or "porthole" for "pothole"."""
+    hits = category_hits(tokens(said))
+    assert max(hits, key=lambda c: hits[c]) == Category.POTHOLE and hits[Category.POTHOLE] > 0

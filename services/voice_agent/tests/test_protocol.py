@@ -28,7 +28,13 @@ from voice_agent import app as agent
 from voice_agent import fake_vobiz, services
 from voice_agent.dialogue import P, callback_text
 from voice_agent.fake_exotel import fake_call
-from voice_agent.lang import EN, place_clarify_prompt
+from voice_agent.lang import (
+    EN,
+    hold_text,
+    line_check_text,
+    place_clarify_prompt,
+    unclear_text,
+)
 
 SONY = LandmarkMatch(
     landmark_id=9, name="Sony World Signal", ward_id="w", lat=12.93, lng=77.62, score=97
@@ -281,9 +287,21 @@ async def test_caller_talking_over_a_prompt_stops_it(server, fakes, provider, cl
         phone = Phone(ws, provider)
         await phone.start()
         await until(lambda: fakes.spoken == [P.GREETING])
-        await phone.audio(loud(300))  # the caller starts talking at once
+        await phone.audio(quiet(200) + loud(600))  # the caller starts talking at once
         await until(lambda: phone.events(clear) != [])
         assert phone.events(clear)[0].get("streamId" if clear == "clearAudio" else "stream_sid")
+
+
+async def test_a_horn_during_a_prompt_does_not_cut_it_off(server, fakes):
+    fakes.tts_ms = 5000  # a long greeting
+    async with websockets.connect(url(server, "horn", TelephonyProvider.VOBIZ)) as ws:
+        phone = Phone(ws, TelephonyProvider.VOBIZ)
+        await phone.start()
+        await until(lambda: fakes.spoken == [P.GREETING])
+        await phone.audio(loud(300) + quiet(500))  # a horn: loud, but short
+        await asyncio.sleep(0.2)
+        assert phone.events("clearAudio") == []
+        assert fakes.stt_langs == []  # nothing was sent to speech-to-text
 
 
 async def test_keypad_during_a_prompt_also_stops_it(server, fakes):
@@ -454,6 +472,7 @@ async def test_final_state_is_saved_when_the_caller_hangs_up_during_the_goodbye(
         await phone.start()
         await until(lambda: len(fakes.spoken) == 1)
         await phone.press("1")  # skip the long greeting
+        await phone.audio(quiet(200))
         await phone.say()
         await until(lambda: len(fakes.spoken) == 2)
         await phone.press("1")  # yes, that is the place
@@ -699,3 +718,61 @@ async def test_what_the_caller_cut_off_is_not_in_the_recording():
     assert len(call.agent_track) == 300 * 16
     await call.play(b"\x02\x00" * 1600)  # 200 ms: the next prompt starts now, not at 1 s
     assert len(call.agent_track) == 500 * 16
+
+
+# ---------------------------------------------------------------- noisy and unclear lines
+async def test_speech_that_cannot_be_made_out_is_answered_at_once(server, fakes):
+    fakes.heard += [""]  # speech-to-text: nothing
+    async with websockets.connect(url(server, "noisy1", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: fakes.spoken == [P.GREETING])
+        await phone.audio(quiet(300))
+        await phone.say(1000)
+        await until(lambda: len(fakes.spoken) == 2)
+    assert fakes.spoken[1] == unclear_text("hi-IN") + P.ASK_ISSUE
+
+
+async def test_a_short_unreadable_sound_is_ignored(server, fakes):
+    fakes.heard += [""]
+    async with websockets.connect(url(server, "noisy2", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: fakes.spoken == [P.GREETING])
+        await phone.audio(quiet(300))
+        await phone.say(400)  # a door, a horn: under 0.7 s
+        await until(lambda: fakes.stt_langs == ["hi-IN"])
+        await asyncio.sleep(0.2)
+    assert fakes.spoken == [P.GREETING]
+
+
+async def test_hello_gets_i_can_hear_you_and_the_question_again(server, fakes):
+    fakes.heard += ["Hello? Can you hear me?"]
+    async with websockets.connect(url(server, "hello", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: fakes.spoken == [P.GREETING])
+        await phone.audio(quiet(300))
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 2)
+    assert fakes.spoken[1] == line_check_text("hi-IN") + P.ASK_ISSUE
+
+
+async def test_wait_gives_the_caller_longer_before_asking_again(server, fakes, monkeypatch):
+    monkeypatch.setattr(agent.settings, "no_input_ms", 500)
+    monkeypatch.setattr(agent.settings, "hold_extra_ms", 1500)
+    fakes.heard += ["ek minute ruko"]
+    async with websockets.connect(url(server, "hold", TelephonyProvider.EXOTEL)) as ws:
+        phone = Phone(ws, TelephonyProvider.EXOTEL)
+        await phone.start()
+        await until(lambda: fakes.spoken == [P.GREETING])
+        await phone.audio(quiet(300))
+        await phone.say()
+        await until(lambda: len(fakes.spoken) == 2)
+        assert fakes.spoken[1] == hold_text("hi-IN")
+        await phone.audio(quiet(1200))  # longer than no_input_ms: still waiting
+        await asyncio.sleep(0.2)
+        assert len(fakes.spoken) == 2
+        await phone.audio(quiet(1500))  # past the extra time: asked again
+        await until(lambda: len(fakes.spoken) == 3)
+    assert fakes.spoken[2].startswith(P.NOT_HEARD)

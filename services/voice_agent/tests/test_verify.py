@@ -68,3 +68,16 @@ def test_without_context_it_apologises_and_hangs_up():
 def test_needs_no_understanding_service():
     v = d()
     assert v.needs_understanding() is False and v.place_query("x", None) is None
+
+
+def test_a_noisy_line_on_a_verify_call_asks_again_then_ends_for_a_retry():
+    from voice_agent.lang import line_check_text, unclear_text
+
+    v = d()
+    v.start()
+    [say] = v.on_line_check()  # "Hello?": not a miss
+    assert isinstance(say, Say) and say.text == line_check_text("hi-IN") + CTX.question
+    [say] = v.on_unclear()
+    assert isinstance(say, Say) and say.text == unclear_text("hi-IN") + CTX.question
+    actions = v.on_unclear()  # two misses: ended politely, the Core API calls again later
+    assert isinstance(actions[-1], Hangup) and v.outcome == Outcome.NO_ANSWER

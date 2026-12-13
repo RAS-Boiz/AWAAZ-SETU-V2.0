@@ -11,6 +11,8 @@ CATEGORY_WORDS: dict[Category, tuple[str, ...]] = {
     Category.POTHOLE: (
         "gaddha", "gadda", "gaddhe", "gaddhon", "khadda", "khadde",
         "pothole", "potholes", "pot hole", "crater",
+        # How phone speech-to-text mishears "pothole" (real calls).
+        "porthole", "portholes", "port hole", "portal", "potol", "pothol", "potole",
         "sadak tooti", "sadak toot", "tooti sadak", "sadak kharab", "sadak phat",
         "road broken", "road damaged", "broken road", "road toot", "road kharab", "road ka gaddha",
         "sadak dhans", "road caved", "गड्ढा", "गड्ढे", "खड्डा", "खड्डे",

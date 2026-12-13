@@ -39,8 +39,16 @@ from awaaz_contracts.models import (
     TelephonyProvider,
     UnderstandResult,
 )
-from voice_agent import services
-from voice_agent.audio import BYTES_PER_MS, Segmenter, at_ms, duration_ms, mix, place
+from voice_agent import hearing, services
+from voice_agent.audio import (
+    BYTES_PER_MS,
+    Segmenter,
+    at_ms,
+    condition,
+    duration_ms,
+    mix,
+    place,
+)
 from voice_agent.dialogue import (
     CALLBACK_INTRO,
     Action,
@@ -187,6 +195,7 @@ def parse_start(
 class Utterance:
     audio: bytes
     ended_at: float  # perf_counter when the caller stopped talking: for the latency log
+    voiced_ms: float = 0.0  # how much of it was speech
 
 
 @dataclass(frozen=True)
@@ -210,6 +219,8 @@ def _segmenter() -> Segmenter:
         start_ms=settings.speech_start_ms,
         end_ms=settings.utterance_silence_ms,
         max_ms=settings.max_utterance_ms,
+        barge_ms=settings.barge_in_ms,
+        min_voiced_ms=settings.min_voiced_ms,
     )
 
 
@@ -231,6 +242,7 @@ class Call:
     heard_speech: bool = False
     timed_out: bool = False
     last_heard: str = ""  # what the caller said this turn: the AI words its reply to it
+    paused_listen_ms: float | None = None  # the silence clock, held while a sound is checked
 
     @property
     def playing(self) -> bool:
@@ -419,9 +431,15 @@ async def ask_core[T](
     raise CoreUnavailable(name)
 
 
-async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -> list[Action]:
+async def handle_utterance(
+    call: Call, audio: bytes, timing: dict[str, float], voiced_ms: float | None = None
+) -> list[Action]:
     d = call.dialogue
     t = time.perf_counter()
+    heard_ms = duration_ms(audio)
+    # Hum removed, a quiet voice brought up. In a thread: a long utterance takes ~0.4 s of
+    # CPU, which would stall every call's audio on the event loop.
+    audio = await asyncio.to_thread(condition, audio)
     if d.stage == Stage.LANGUAGE:  # the caller answered the language menu by voice
         try:
             text, heard_lang = await services.detect_language(audio)
@@ -430,6 +448,9 @@ async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -
             text, heard_lang = "", ""
         timing["stt_ms"] = (time.perf_counter() - t) * 1000
         log.info("language: session=%s text=%r heard=%s", call.session, text[:100], heard_lang)
+        if not text.strip() or hearing.is_noise(text):
+            voiced = heard_ms if voiced_ms is None else voiced_ms
+            return d.on_unclear() if voiced >= settings.unclear_min_voiced_ms else []
         return d.on_language(text, heard_lang)
     try:
         text = await services.transcribe(audio, d.lang)
@@ -437,9 +458,25 @@ async def handle_utterance(call: Call, audio: bytes, timing: dict[str, float]) -
         log.warning("speech-to-text failed: session=%s error=%s", call.session, exc)
         text = ""
     timing["stt_ms"] = (time.perf_counter() - t) * 1000
-    if not text:
-        log.info("nothing recognised: session=%s audio_ms=%.0f", call.session, duration_ms(audio))
-        return []
+    raw, text = text, hearing.clean(text)
+    if not text or hearing.is_noise(text):
+        voiced = heard_ms if voiced_ms is None else voiced_ms
+        log.info(
+            "unclear: session=%s stage=%s audio_ms=%.0f voiced_ms=%.0f text=%r",
+            call.session,
+            d.stage,
+            heard_ms,
+            voiced,
+            raw[:60],
+        )
+        if voiced < settings.unclear_min_voiced_ms:
+            return []  # a short sound (a horn, a door), not someone talking: keep listening
+        return d.on_unclear()  # someone spoke, but it couldn't be made out
+    if raw != text:
+        log.info("cleaned: session=%s text=%r -> %r", call.session, raw[:200], text[:200])
+    if kind := hearing.line_kind(text):
+        log.info("line %s: session=%s stage=%s text=%r", kind, call.session, d.stage, text[:60])
+        return d.on_hold() if kind == "hold" else d.on_line_check()
     call.last_heard = text
     understood: UnderstandResult | None = None
     if d.needs_understanding():
@@ -535,7 +572,7 @@ async def brain(call: Call) -> None:
         timing: dict[str, float] = {}
         if isinstance(event, Utterance):
             timing["ended_at"] = event.ended_at
-            actions = await handle_utterance(call, event.audio, timing)
+            actions = await handle_utterance(call, event.audio, timing, event.voiced_ms)
         elif isinstance(event, Digit):
             actions = call.dialogue.on_digit(event.digit)
         elif isinstance(event, Silence):
@@ -555,21 +592,27 @@ async def brain(call: Call) -> None:
                 call.dialogue.stage,
                 " ".join(f"{k}={v:.0f}" for k, v in timing.items()),
             )
-        call.listen_from_ms = call.play_end_ms  # the silence clock starts when we stop talking
+        # The silence clock starts when we stop talking, or now if there was nothing to say
+        # (a sound that was ignored: the caller gets the full time again).
+        call.listen_from_ms = max(call.play_end_ms, call.seg.clock_ms)
+        if any(isinstance(a, Say) and a.key == "hold" for a in actions):
+            call.listen_from_ms += settings.hold_extra_ms  # "wait, one minute": wait longer
 
 
 def on_media(call: Call, chunk: bytes) -> None:
     """Receive-loop side: recording, segmentation, interruptions and the silence timer."""
     if len(call.recording) + len(chunk) <= settings.recording_max_bytes:
         call.recording.extend(chunk)
-    started, utterance = call.seg.feed(chunk)
+    started, utterance = call.seg.feed(chunk, playing=call.playing)
     if started:
         call.heard_speech = True
-        call.listen_from_ms = None
+        call.paused_listen_ms, call.listen_from_ms = call.listen_from_ms, None
         if call.playing:
             asyncio.get_running_loop().create_task(call.interrupt("speech"))
-    if utterance is not None:
-        call.events.put_nowait(Utterance(utterance, time.perf_counter()))
+    if utterance:
+        call.events.put_nowait(Utterance(utterance, time.perf_counter(), call.seg.last_voiced_ms))
+    elif utterance is not None:  # a blip (a horn, a door): not speech, keep waiting
+        call.listen_from_ms, call.paused_listen_ms = call.paused_listen_ms, None
     if (
         call.listen_from_ms is not None
         and not call.seg.in_speech

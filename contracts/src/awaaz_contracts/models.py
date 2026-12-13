@@ -61,6 +61,7 @@ class CallbackReason(StrEnum):
     SYSTEM_ERROR = "system_error"  # the Core API was slow or down
     TOO_LONG = "too_long"
     PLACE_UNCLEAR = "place_unclear"  # no exact spot after the place asks: an officer calls back
+    NOISY_LINE = "noisy_line"  # the line was too noisy or unclear to hear the caller
 
 
 class CallbackStatus(StrEnum):

@@ -857,3 +857,87 @@ def test_every_language_asks_the_place_check_and_promises_a_call_back():
         line = place_check_prompt(lang, "Sony World Signal")
         assert "Sony World Signal" in line and "1" in line and "2" in line
         assert in_script(line, lang) and in_script(place_unclear_text(lang), lang)
+
+
+# ---------------------------------------------------------------- noisy and unclear lines
+def test_unclear_speech_is_asked_again_at_once_then_an_officer_calls_back():
+    d = Dialogue(lang="en-IN")
+    d.start()
+    for _ in range(2):
+        a = d.on_unclear()
+        assert keys(a) == ["unclear"] and said(a).startswith("Sorry, the line is not clear.")
+        assert EN.ASK_ISSUE in said(a)  # the question again
+    assert d.on_unclear() == [RequestCallback(CallbackReason.NOISY_LINE)]  # nothing usable said
+
+
+def test_unclear_speech_after_some_answers_is_saved_for_the_officer():
+    d = Dialogue(lang="en-IN")
+    d.on_utterance("water leaking", U(Category.WATER))
+    d.on_unclear()
+    d.on_unclear()
+    assert d.on_unclear() == [Submit(needs_review=True, callback=CallbackReason.NOISY_LINE)]
+    assert d.callback == CallbackReason.NOISY_LINE
+
+
+def test_a_clear_answer_resets_the_unclear_count():
+    d = Dialogue(lang="en-IN")
+    d.on_unclear()
+    d.on_unclear()
+    d.on_utterance("water leaking", U(Category.WATER))
+    assert keys(d.on_unclear()) == ["unclear"]  # counting starts again
+
+
+def test_on_a_noisy_line_a_keypad_question_asks_for_keys():
+    d = at_confirm()
+    d.lang = "en-IN"
+    for _ in range(2):
+        assert keys(d.on_unclear()) == ["unclear"]
+    a = d.on_unclear()
+    assert keys(a) == ["keypad_only"] and "please use the keypad" in said(a)
+    assert EN.CONFIRM_AGAIN in said(a)  # a short reminder, not the whole read-back
+    d.on_unclear()
+    assert d.on_unclear() == [Submit(needs_review=True, callback=CallbackReason.NOISY_LINE)]
+
+
+def test_the_keypad_still_works_on_a_noisy_line():
+    d = at_confirm()
+    d.on_unclear()
+    d.on_unclear()
+    assert d.on_digit("1") == [OK] and d.unclear == 0
+
+
+def test_hello_is_not_an_answer_and_never_a_miss():
+    d = Dialogue(lang="en-IN")
+    d.start()
+    a = d.on_line_check()
+    assert keys(a) == ["line_check"] and said(a) == "Yes, I can hear you. " + EN.ASK_ISSUE
+    assert d.misses == 0 and d.turns == 0 and d.stage == Stage.ISSUE
+    d.on_line_check()
+    assert keys(d.on_line_check()) == ["unclear"]  # three in a row: they may not hear us
+
+
+def test_wait_is_not_an_answer():
+    d = at_confirm()
+    a = d.on_hold()
+    assert keys(a) == ["hold"] and d.stage == Stage.CONFIRM and d.misses == 0
+
+
+def test_every_language_has_the_noisy_line_lines():
+    from voice_agent.dialogue import callback_text
+    from voice_agent.lang import (
+        LANGUAGES,
+        hold_text,
+        keypad_only_text,
+        line_check_text,
+        unclear_text,
+    )
+
+    for lang in LANGUAGES:
+        for line in (
+            unclear_text(lang),
+            keypad_only_text(lang),
+            line_check_text(lang),
+            hold_text(lang),
+        ):
+            assert line.strip() and in_script(line, lang), (lang, line)
+        assert in_script(callback_text(CallbackReason.NOISY_LINE, lang=lang), lang)

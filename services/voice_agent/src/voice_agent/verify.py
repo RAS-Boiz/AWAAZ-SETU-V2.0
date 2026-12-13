@@ -15,6 +15,7 @@ from awaaz_contracts.models import (
     VerifyResponse,
 )
 from voice_agent.dialogue import (
+    MAX_LINE_CHECKS,
     Action,
     Answer,
     Dialogue,
@@ -25,7 +26,7 @@ from voice_agent.dialogue import (
     spoken_digit,
     yes_no,
 )
-from voice_agent.lang import HI, HINDI, prompts, supported
+from voice_agent.lang import HI, HINDI, line_check_text, prompts, supported, unclear_text
 
 
 class VP:
@@ -102,6 +103,20 @@ class VerifyDialogue(Dialogue):
         if self.stage in (Stage.SUBMITTING, Stage.DONE):
             return []
         return self._end(Outcome.NO_ANSWER, self.p.v_later, "verify_later")
+
+    def on_unclear(self) -> list[Action]:
+        if self.stage in (Stage.SUBMITTING, Stage.DONE):
+            return []
+        return self._verify_miss(unclear_text(self.lang))
+
+    def on_line_check(self) -> list[Action]:
+        if self.stage in (Stage.SUBMITTING, Stage.DONE):
+            return []
+        self.line_checks += 1
+        if self.line_checks > MAX_LINE_CHECKS:
+            return self.on_unclear()
+        assert self.context is not None
+        return [Say("verify_repeat", line_check_text(self.lang) + self.context.question)]
 
     def on_answer_saved(self, response: VerifyResponse) -> list[Action]:
         if response == VerifyResponse.CONFIRMED:

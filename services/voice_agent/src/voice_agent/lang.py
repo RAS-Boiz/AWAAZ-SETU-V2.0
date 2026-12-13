@@ -77,6 +77,53 @@ def place_clarify_prompt(lang: str) -> str:
     return PLACE_CLARIFY_PROMPTS.get(lang, PLACE_CLARIFY_PROMPTS[HINDI])
 
 
+# Noisy or unclear lines (hearing.py). Each is followed by the question again.
+UNCLEAR_TEXTS = {
+    ENGLISH: "Sorry, the line is not clear. Please say that again, a little slowly. ",
+    HINDI: "माफ़ कीजिए, लाइन साफ़ नहीं है। कृपया फिर से, थोड़ा धीरे बोलिए। ",
+    KANNADA: "ಕ್ಷಮಿಸಿ, ಲೈನ್ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೆ, ಸ್ವಲ್ಪ ನಿಧಾನವಾಗಿ ಹೇಳಿ. ",
+    TAMIL: "மன்னிக்கவும், லைன் தெளிவாக இல்லை. தயவுசெய்து மீண்டும், கொஞ்சம் மெதுவாகச் சொல்லுங்கள். ",
+    TELUGU: "క్షమించండి, లైన్ స్పష్టంగా లేదు. దయచేసి మళ్ళీ, కొంచెం నెమ్మదిగా చెప్పండి. ",
+}
+KEYPAD_ONLY_TEXTS = {
+    ENGLISH: "The line is not clear, so please use the keypad. ",
+    HINDI: "लाइन साफ़ नहीं है, इसलिए कृपया फ़ोन के बटन दबाइए। ",
+    KANNADA: "ಲೈನ್ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ, ದಯವಿಟ್ಟು ಫೋನ್‌ನ ಬಟನ್ ಒತ್ತಿ. ",
+    TAMIL: "லைன் தெளிவாக இல்லை, தயவுசெய்து போனின் எண்களை அழுத்துங்கள். ",
+    TELUGU: "లైన్ స్పష్టంగా లేదు, దయచేసి ఫోన్ బటన్ నొక్కండి. ",
+}
+LINE_CHECK_TEXTS = {
+    ENGLISH: "Yes, I can hear you. ",
+    HINDI: "जी, मैं आपको सुन रहा हूँ। ",
+    KANNADA: "ಹೌದು, ನಿಮ್ಮ ಮಾತು ಕೇಳಿಸುತ್ತಿದೆ. ",
+    TAMIL: "ஆம், நீங்கள் பேசுவது கேட்கிறது. ",
+    TELUGU: "అవును, మీ మాట వినిపిస్తోంది. ",
+}
+HOLD_TEXTS = {
+    ENGLISH: "Sure, take your time. Speak whenever you are ready.",
+    HINDI: "ज़रूर, आराम से। जब तैयार हों, तब बोलिए।",
+    KANNADA: "ಖಂಡಿತ, ನಿಧಾನವಾಗಿ. ಸಿದ್ಧರಾದಾಗ ಮಾತನಾಡಿ.",
+    TAMIL: "நிச்சயமாக, நேரம் எடுத்துக்கொள்ளுங்கள். தயாரானதும் பேசுங்கள்.",
+    TELUGU: "తప్పకుండా, నిదానంగా. సిద్ధమైనప్పుడు మాట్లాడండి.",
+}
+
+
+def unclear_text(lang: str) -> str:
+    return UNCLEAR_TEXTS.get(lang, UNCLEAR_TEXTS[HINDI])
+
+
+def keypad_only_text(lang: str) -> str:
+    return KEYPAD_ONLY_TEXTS.get(lang, KEYPAD_ONLY_TEXTS[HINDI])
+
+
+def line_check_text(lang: str) -> str:
+    return LINE_CHECK_TEXTS.get(lang, LINE_CHECK_TEXTS[HINDI])
+
+
+def hold_text(lang: str) -> str:
+    return HOLD_TEXTS.get(lang, HOLD_TEXTS[HINDI])
+
+
 def place_unclear_text(lang: str) -> str:
     return PLACE_UNCLEAR_TEXTS.get(lang, PLACE_UNCLEAR_TEXTS[HINDI])
 
@@ -221,6 +268,7 @@ _REASONS = (
     CallbackReason.SYSTEM_ERROR,
     CallbackReason.TOO_LONG,
     CallbackReason.PLACE_UNCLEAR,
+    CallbackReason.NOISY_LINE,
 )
 _CATEGORIES = (
     Category.POTHOLE,
@@ -284,6 +332,7 @@ HI = Prompts(
             "माफ़ कीजिए, अभी हमारे सिस्टम में दिक्कत है। ",
             "माफ़ कीजिए, कॉल बहुत लंबी हो गई है। ",
             "माफ़ कीजिए, मैं नक्शे पर सही जगह नहीं ढूँढ पाया। ",
+            "माफ़ कीजिए, लाइन साफ़ नहीं है। ",
         ),
     ),
     categories=_by(
@@ -394,6 +443,7 @@ EN = Prompts(
             "Sorry, our system is having a problem right now. ",
             "Sorry, this call has become too long. ",
             "Sorry, I could not find the exact place on the map. ",
+            "Sorry, the line is not clear. ",
         ),
     ),
     categories=_by(
@@ -489,6 +539,7 @@ KN = Prompts(
             "ಕ್ಷಮಿಸಿ, ಈಗ ನಮ್ಮ ವ್ಯವಸ್ಥೆಯಲ್ಲಿ ತೊಂದರೆ ಇದೆ. ",
             "ಕ್ಷಮಿಸಿ, ಕರೆ ತುಂಬಾ ದೀರ್ಘವಾಗಿದೆ. ",
             "ಕ್ಷಮಿಸಿ, ನಕ್ಷೆಯಲ್ಲಿ ನಿಖರ ಸ್ಥಳ ಸಿಗಲಿಲ್ಲ. ",
+            "ಕ್ಷಮಿಸಿ, ಲೈನ್ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ. ",
         ),
     ),
     categories=_by(
@@ -590,6 +641,7 @@ TA = Prompts(
             "மன்னிக்கவும், இப்போது எங்கள் அமைப்பில் சிக்கல் உள்ளது. ",
             "மன்னிக்கவும், அழைப்பு மிக நீளமாகிவிட்டது. ",
             "மன்னிக்கவும், வரைபடத்தில் சரியான இடம் கிடைக்கவில்லை. ",
+            "மன்னிக்கவும், லைன் தெளிவாக இல்லை. ",
         ),
     ),
     categories=_by(
@@ -703,6 +755,7 @@ TE = Prompts(
             "క్షమించండి, ప్రస్తుతం మా వ్యవస్థలో సమస్య ఉంది. ",
             "క్షమించండి, కాల్ చాలా పొడవుగా అయింది. ",
             "క్షమించండి, మ్యాప్‌లో ఖచ్చితమైన స్థలం దొరకలేదు. ",
+            "క్షమించండి, లైన్ స్పష్టంగా లేదు. ",
         ),
     ),
     categories=_by(

@@ -1,6 +1,18 @@
+import math
+import random
 import struct
 
-from voice_agent.audio import BYTES_PER_MS, Segmenter, at_ms, mix, pcm_rms, place, to_wav
+from voice_agent.audio import (
+    BYTES_PER_MS,
+    Segmenter,
+    at_ms,
+    condition,
+    mix,
+    pcm_rms,
+    place,
+    remove_hum,
+    to_wav,
+)
 
 
 def tone(ms: int, level: int = 3000) -> bytes:
@@ -45,9 +57,41 @@ def test_utterance_keeps_the_lead_in_and_ends_on_quiet():
     assert not seg.in_speech
 
 
+def speech(ms: int, level: int = 3000) -> bytes:
+    """Speech-like: syllables with the short dips between them that real speech has."""
+    out = b""
+    while len(out) < ms * BYTES_PER_MS:
+        out += tone(160, level) + tone(40, level // 10)
+    return out[: ms * BYTES_PER_MS]
+
+
+def noise(ms: int, rms: float, seed: int = 7) -> bytes:
+    """Steady background noise (traffic, a fan) at about this level."""
+    rng = random.Random(seed)
+    n = ms * BYTES_PER_MS // 2
+    return struct.pack(
+        f"<{n}h", *(max(-32768, min(32767, int(rng.gauss(0, rms)))) for _ in range(n))
+    )
+
+
+def hum(ms: int, level: int = 4000, hz: int = 50) -> bytes:
+    n = ms * BYTES_PER_MS // 2
+    return struct.pack(
+        f"<{n}h", *(int(level * math.sin(2 * math.pi * hz * i / 8000)) for i in range(n))
+    )
+
+
+def add(a: bytes, b: bytes) -> bytes:
+    """Two sounds at once."""
+    x, y = struct.unpack(f"<{len(a) // 2}h", a), struct.unpack(f"<{len(b) // 2}h", b)
+    return struct.pack(
+        f"<{len(x)}h", *(max(-32768, min(32767, p + q)) for p, q in zip(x, y, strict=True))
+    )
+
+
 def test_long_speech_is_cut_at_the_limit():
     seg = Segmenter(max_ms=2000)
-    utterances = [u for _, u in feed(seg, tone(5000)) if u]
+    utterances = [u for _, u in feed(seg, speech(5000)) if u]
     assert len(utterances) == 2 and all(len(u) <= 2000 * BYTES_PER_MS + 400 for u in utterances)
 
 
@@ -72,3 +116,81 @@ def test_place_writes_at_stream_time_and_respects_the_limit():
     place(track, 30, pcm(1), limit=22)  # past the limit: ignored
     assert len(track) == 22
     assert at_ms(0.03) == 0 and at_ms(1.5) == 24  # always on a whole sample
+
+
+# ---------------------------------------------------------------- noisy lines
+def test_steady_street_noise_is_never_an_utterance():
+    seg = Segmenter()
+    results = feed(seg, noise(6000, 1500))  # far above the quiet-line bar of 450
+    assert not any(started for started, _ in results)
+    assert 900 < seg.noise_rms < 1500  # it learned the line's level
+
+
+def test_speech_over_street_noise_starts_and_ends_on_time():
+    """Before: noise above the fixed bar kept an utterance open until the 25 s limit."""
+    seg = Segmenter(end_ms=900, max_ms=25_000)
+    street = noise(2000, 1500)
+    call = street + add(speech(1200, 6000), noise(1200, 1500, seed=8)) + noise(2000, 1500, seed=9)
+    results = feed(seg, call)
+    utterances = [u for _, u in results if u is not None]
+    assert len(utterances) == 1 and utterances[0]
+    assert len(utterances[0]) < 3000 * BYTES_PER_MS  # the speech, not the whole call
+
+
+def test_a_quiet_caller_on_a_quiet_line_is_heard():
+    seg = Segmenter()
+    results = feed(seg, quiet(1000) + speech(1000, 900) + quiet(1500))
+    assert [u for _, u in results if u]
+
+
+def test_a_horn_does_not_interrupt_the_agent_but_speech_does():
+    seg = Segmenter(barge_ms=400)
+    results = [seg.feed(c, playing=True) for c in chunks(quiet(500) + tone(300, 8000) + quiet(500))]
+    assert not any(started for started, _ in results)  # 0.3 s horn
+    results = [seg.feed(c, playing=True) for c in chunks(speech(800))]
+    assert any(started for started, _ in results)
+
+
+def test_a_blip_is_dropped_not_sent_to_speech_to_text():
+    seg = Segmenter(start_ms=200, min_voiced_ms=250, end_ms=900)
+    results = feed(seg, quiet(500) + tone(220) + quiet(1200))  # a door: 0.22 s
+    assert [u for _, u in results if u is not None] == [b""]
+    results = feed(seg, speech(600) + quiet(1200))  # "haan": kept
+    assert [u for _, u in results if u] and seg.last_voiced_ms >= 250
+
+
+def test_condition_removes_hum_and_brings_up_a_quiet_voice():
+    voice = speech(1000, 400)  # a quiet, distant caller
+    cleaned = condition(add(voice, hum(1000, 2000)))
+    assert len(cleaned) == len(voice)
+    assert pcm_rms(cleaned) > 4 * pcm_rms(voice) * 0.8  # brought up
+
+
+def test_hum_is_removed_and_the_voice_band_kept():
+    def level(samples: list[float]) -> float:
+        tail = samples[2000:]  # after the filter settles
+        return (sum(v * v for v in tail) / len(tail)) ** 0.5
+
+    def sine(hz: int) -> list[float]:
+        return [3000 * math.sin(2 * math.pi * hz * i / 8000) for i in range(8000)]
+
+    def kept(hz: int) -> float:
+        return level(remove_hum(sine(hz))) / level(sine(hz))
+
+    # Relative to the middle of the voice band (the overall level is set afterwards).
+    assert kept(50) < 0.25 * kept(1000)  # mains hum
+    assert kept(300) > 0.85 * kept(1000)  # the bottom of the phone band
+    assert kept(3000) > 0.95 * kept(1000)
+
+
+def test_condition_never_boosts_loud_audio_into_clipping():
+    loud = speech(500, 20000)
+    cleaned = condition(loud)
+    samples = struct.unpack(f"<{len(cleaned) // 2}h", cleaned)
+    assert max(abs(v) for v in samples) <= 30_000
+    assert condition(b"") == b""
+
+
+def chunks(audio: bytes, step_ms: int = 20) -> list[bytes]:
+    step = step_ms * BYTES_PER_MS
+    return [audio[i : i + step] for i in range(0, len(audio), step)]

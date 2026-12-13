@@ -186,6 +186,22 @@ turns in a row that change nothing (answers about the place excepted), more than
 the keypad menu missed twice hand the call to a person: what the caller said is saved for an
 officer to review and a callback is logged ("our staff will call you within 30 minutes").
 
+Noisy and unclear lines. The agent judges speech against the line's own background noise
+(the quietest moment of the last 1.5 s), so traffic, a fan or a TV doesn't keep a turn open
+or count as the caller talking. Interrupting the agent takes 0.4 s of steady speech, so a
+horn, a cough or the line's echo doesn't cut a question off; sounds with under 0.25 s of
+speech in them are never sent to speech-to-text. Before speech-to-text, hum is filtered out
+and a quiet or distant voice is brought up to a normal level. What comes back is cleaned:
+phrases the recogniser repeated on noise are said once ("Near Lemon Tree Hotel. Near Lemon
+Tree Hotel."), what it writes for pure noise ("Thank you.", "...") counts as nothing heard,
+and common mishearings are put right ("portal", "porthole" -> pothole). "Hello? Can you hear
+me?" gets "Yes, I can hear you" and the question again, and "wait, one minute" gets "take your
+time" and 15 s more before the question is repeated; neither counts as a failed answer. When
+someone clearly spoke (0.7 s or more) but nothing could be made out, the agent says at once
+"Sorry, the line is not clear, please say that again, a little slowly". After three of those
+in a row, questions that take keys ask for the keypad only, and the others hand the call to a
+person: what was heard is saved and a callback is logged with the reason "Line too noisy".
+
 In an emergency (a fire, a fallen live wire, electrocution, a gas leak, a collapse, heavy
 bleeding, someone unconscious or not breathing) the agent tells the caller to call 112 and
 files the complaint at once as critical, without a read-back. Whenever someone was hurt, the

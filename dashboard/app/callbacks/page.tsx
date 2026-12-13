@@ -18,7 +18,8 @@ type Callback = {
     | "corrections"
     | "system_error"
     | "too_long"
-    | "place_unclear";
+    | "place_unclear"
+    | "noisy_line";
   transcript: string | null;
   status: "pending" | "done";
   created_at: string;
@@ -37,6 +38,7 @@ const reasons: Record<Callback["reason"], string> = {
   system_error: "System was slow or down",
   too_long: "Call ran too long",
   place_unclear: "Exact place not found",
+  noisy_line: "Line too noisy",
 };
 
 const POLL_MS = 10_000;

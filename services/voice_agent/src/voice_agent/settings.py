@@ -21,7 +21,11 @@ class Settings(BaseSettings):
 
     # Turn-taking, in milliseconds of call audio.
     utterance_silence_ms: int = 1_100  # tolerate natural pauses in phone speech
-    speech_start_ms: int = 200  # loud audio that starts one (and interrupts the agent)
+    speech_start_ms: int = 200  # speech that starts one
+    barge_in_ms: int = 400  # speech that interrupts the agent while it talks (not a horn)
+    min_voiced_ms: int = 250  # less speech than this in an utterance: a blip, not sent to STT
+    unclear_min_voiced_ms: int = 700  # this much speech, unreadable: "the line is not clear"
+    hold_extra_ms: int = 15_000  # "wait, one minute": this much longer before asking again
     max_utterance_ms: int = 25_000  # leave headroom under Saaras REST's 30-second limit
     no_input_ms: int = 7_000  # silence after a question before asking again
     max_call_ms: int = 600_000  # a call longer than 10 minutes is wound up

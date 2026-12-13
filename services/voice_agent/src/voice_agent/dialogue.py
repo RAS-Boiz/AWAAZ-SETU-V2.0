@@ -56,12 +56,16 @@ from voice_agent.lang import (
     LANGUAGE_NAMES,
     LANGUAGES,
     Prompts,
+    hold_text,
+    keypad_only_text,
+    line_check_text,
     location_detail_prompt,
     place_check_prompt,
     place_clarify_prompt,
     place_unclear_text,
     prompts,
     supported,
+    unclear_text,
 )
 
 # Categories where the department needs to know whether someone was hurt (same as /understand).
@@ -75,6 +79,12 @@ MAX_ASKS = 2  # the problem or the injury is never asked a third time
 # map search found), at most this many times; then an officer places it.
 MAX_PLACE_ASKS = 6
 MAX_DONT_KNOW = 2  # "I don't know" this many times to the place question: stop asking
+# Noisy lines: speech that can't be made out, in a row. At the third the caller is asked for
+# the keypad where a question takes keys, else an officer calls back; keypad questions give up
+# at the fifth.
+MAX_UNCLEAR = 3
+MAX_UNCLEAR_KEYPAD = 5
+MAX_LINE_CHECKS = 2  # "Hello? Can you hear me?" in a row; more counts as unclear
 MAX_STALLED = 3  # caller turns in a row that change nothing -> a person calls back
 MAX_MENU_MISSES = 2  # the keypad menu not answered twice -> a person calls back
 # Keypad menu order (P.CATEGORY_MENU says the same numbers).
@@ -102,6 +112,19 @@ class Stage(StrEnum):
     SUBMITTING = "submitting"  # waiting for the Core API (complaint or callback)
     REPLAY = "replay"  # ticket saved; caller may hear the summary again
     DONE = "done"
+
+
+# Questions that can be answered on the keypad (a noisy line is asked for keys there).
+KEYPAD_STAGES = {
+    Stage.CONFIRM,
+    Stage.INJURY,
+    Stage.PLACE_CHECK,
+    Stage.AMBULANCE,
+    Stage.PICK_PLACE,
+    Stage.CATEGORY_MENU,
+    Stage.WHICH_WRONG,
+    Stage.REPLAY,
+}
 
 
 class Outcome(StrEnum):
@@ -386,6 +409,8 @@ class Dialogue:
     rejected: list[str] = field(default_factory=list)  # spots the caller said no to
     dont_know: int = 0  # "I don't know" answers to the place question
     injury_skipped: bool = False  # asked twice without an answer: left unknown
+    unclear: int = 0  # speech that couldn't be made out, in a row
+    line_checks: int = 0  # "Hello? Can you hear me?", in a row
     callback: CallbackReason | None = None  # set when the human fallback started
     outcome: Outcome | None = None
 
@@ -555,7 +580,7 @@ class Dialogue:
     ) -> list[Action]:
         if self.stage in (Stage.SUBMITTING, Stage.DONE) or not text:
             return []  # noise or an empty transcript: keep listening
-        self.silences = 0
+        self.silences = self.unclear = self.line_checks = 0
         self.turns += 1
         self.draft.transcripts.append(text)
         matches = matches or []
@@ -648,7 +673,7 @@ class Dialogue:
         return self._human(CallbackReason.SYSTEM_ERROR)
 
     def on_digit(self, digit: str) -> list[Action]:
-        self.silences = 0
+        self.silences = self.unclear = self.line_checks = 0
         if self.stage == Stage.LANGUAGE:
             if digit.isdigit() and 1 <= int(digit) <= len(LANGUAGES):
                 return self._greet(LANGUAGES[int(digit) - 1])
@@ -689,6 +714,46 @@ class Dialogue:
                 self.choices = []
                 return self._next()
         return []
+
+    def on_unclear(self) -> list[Action]:
+        """The caller spoke but nothing could be made out (a noisy or broken line): say so at
+        once and ask again; then the keypad, or an officer calls back."""
+        if self.stage in (Stage.SUBMITTING, Stage.DONE):
+            return []
+        if self.stage == Stage.LANGUAGE:
+            return self.on_silence()  # the menu again, then the default language
+        self.unclear += 1
+        keypad = self.stage in KEYPAD_STAGES
+        if self.unclear >= (MAX_UNCLEAR_KEYPAD if keypad else MAX_UNCLEAR):
+            if self.stage == Stage.REPLAY:
+                return self._finish_replay()
+            return self._human(CallbackReason.NOISY_LINE)
+        if keypad and self.unclear >= MAX_UNCLEAR:
+            return [Say("keypad_only", keypad_only_text(self.lang) + self._short_question())]
+        return [Say("unclear", unclear_text(self.lang) + self._short_question())]
+
+    def on_line_check(self) -> list[Action]:
+        """ "Hello? Can you hear me?": not an answer. Say we can, and ask again."""
+        if self.stage in (Stage.SUBMITTING, Stage.DONE):
+            return []
+        if self.stage == Stage.LANGUAGE:
+            return self._language_menu()
+        self.line_checks += 1
+        if self.line_checks > MAX_LINE_CHECKS:  # they may not hear us: treat it as unclear
+            return self.on_unclear()
+        return [Say("line_check", line_check_text(self.lang) + self._short_question())]
+
+    def on_hold(self) -> list[Action]:
+        """ "Wait, one minute": not an answer. Say so; the runner waits longer than usual."""
+        if self.stage in (Stage.SUBMITTING, Stage.DONE):
+            return []
+        return [Say("hold", hold_text(self.lang))]
+
+    def _short_question(self) -> str:
+        """The question again, without the whole read-back."""
+        if self.stage == Stage.CONFIRM:
+            return self.p.CONFIRM_AGAIN + self.p.CHANGE
+        return self._question()
 
     def on_silence(self) -> list[Action]:
         """No speech for a while after a question finished playing."""

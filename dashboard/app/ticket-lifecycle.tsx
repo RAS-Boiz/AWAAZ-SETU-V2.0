@@ -2,7 +2,7 @@
 
 // Status changes and history for one ticket. The transition rules and note codes mirror
 // contracts/awaaz_contracts/models.py (ALLOWED_TRANSITIONS, NoteCode); the API enforces them.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { statusStyle } from "./categories";
 import { api, API_URL, formatWhen, SignedOut } from "./officer";
 
@@ -171,14 +171,7 @@ export function StatusPanel({
               className="mt-1 w-full rounded-md border-2 border-slate-400 px-3 py-2" />
           </div>
           {(needsPhoto || target === "in_progress") && (
-            <div>
-              <label htmlFor="photo" className="block font-semibold text-slate-900">
-                Photo {needsPhoto ? "of the fixed problem (required)" : "(optional)"}
-              </label>
-              <input id="photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
-                onChange={(event) => setPhoto(event.target.files?.[0] ?? null)} className="mt-1 block" />
-              <p className="mt-1 text-slate-500">JPEG, PNG or WebP, under 8 MB.</p>
-            </div>
+            <PhotoPicker photo={photo} onChange={setPhoto} required={needsPhoto} />
           )}
           <div className="flex flex-wrap items-center gap-3">
             <button type="submit" disabled={!ready || busy}
@@ -294,5 +287,107 @@ export function TicketHistory({
         </ol>
       )}
     </section>
+  );
+}
+
+const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+
+/** Upload a photo from the device (files or gallery) or take one with the camera. */
+function PhotoPicker({
+  photo,
+  onChange,
+  required,
+}: {
+  photo: File | null;
+  onChange: (photo: File | null) => void;
+  required: boolean;
+}) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!photo) {
+      setPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(photo);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
+
+  const pick = (file: File | undefined) => {
+    if (!file) return;
+    if (!PHOTO_TYPES.includes(file.type)) {
+      setError("Please choose a JPEG, PNG or WebP photo.");
+      return;
+    }
+    if (file.size > PHOTO_MAX_BYTES) {
+      setError(`This photo is ${(file.size / 1024 / 1024).toFixed(1)} MB. Please choose one under 8 MB.`);
+      return;
+    }
+    setError(null);
+    onChange(file);
+  };
+
+  const buttonClass =
+    "inline-flex items-center gap-2 rounded-md border-2 border-navy-700 bg-white px-3 py-1.5 font-semibold text-navy-800 hover:bg-navy-50";
+
+  return (
+    <div>
+      <p id="photo-label" className="font-semibold text-slate-900">
+        Photo {required ? "of the fixed problem (required)" : "(optional)"}
+      </p>
+      {/* Hidden inputs: the buttons below open them. The camera one asks phones for the camera. */}
+      <input ref={fileInput} type="file" accept={PHOTO_TYPES.join(",")} className="hidden" aria-hidden tabIndex={-1}
+        onChange={(event) => { pick(event.target.files?.[0]); event.target.value = ""; }} />
+      <input ref={cameraInput} type="file" accept={PHOTO_TYPES.join(",")} capture="environment" className="hidden"
+        aria-hidden tabIndex={-1}
+        onChange={(event) => { pick(event.target.files?.[0]); event.target.value = ""; }} />
+      <div className="mt-1 flex flex-wrap items-center gap-2" role="group" aria-labelledby="photo-label">
+        <button type="button" onClick={() => fileInput.current?.click()} className={buttonClass}>
+          <UploadIcon /> {photo ? "Choose another photo" : "Upload photo"}
+        </button>
+        <button type="button" onClick={() => cameraInput.current?.click()} className={buttonClass}>
+          <CameraIcon /> Take photo
+        </button>
+      </div>
+      {photo && (
+        <div className="mt-2 flex items-center gap-3">
+          {preview && (
+            // eslint-disable-next-line @next/next/no-img-element -- a local preview of the chosen file
+            <img src={preview} alt="The photo you chose" className="h-20 w-20 rounded-md border border-slate-300 object-cover" />
+          )}
+          <div className="min-w-0">
+            <p className="truncate text-slate-800">{photo.name}</p>
+            <p className="text-slate-500">{(photo.size / 1024 / 1024).toFixed(1)} MB</p>
+            <button type="button" onClick={() => onChange(null)} className="font-semibold text-rose-700 underline underline-offset-4">
+              Remove
+            </button>
+          </div>
+        </div>
+      )}
+      {error && <p role="alert" className="mt-1 text-rose-700">{error}</p>}
+      <p className="mt-1 text-slate-500">JPEG, PNG or WebP, under 8 MB.</p>
+    </div>
+  );
+}
+
+function UploadIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 16V4m0 0-4 4m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+    </svg>
+  );
+}
+
+function CameraIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </svg>
   );
 }
